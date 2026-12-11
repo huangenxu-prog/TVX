@@ -18,9 +18,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Install Android SDK
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+        run: |
+          test -n "$ANDROID_HOME"
+          command -v sdkmanager
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - name: Build API 21 baseline
         run: bash android/build_baseline.sh
       - name: Verify APK metadata and signing
