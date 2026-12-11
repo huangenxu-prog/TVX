@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Disposable Linux compatibility pilot. No production catalog, no external spider.
 set -euo pipefail
+TVX_SERVER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REV=db787fdcb2a0a131a732aa8eb6de568beef60607
 JAVA_BIN="${JAVA_BIN:-/usr/bin/java}"
 JAVAC_BIN="${JAVAC_BIN:-/usr/bin/javac}"
@@ -144,4 +145,20 @@ done
 test -s plugins/tvx-dex-jvm.jar
 curl -fsS --max-time 10 'http://127.0.0.1:9978/api/spider/dex?do=player&flag=direct&id=fixture-token' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["url"]=="https://example.org/fixture.mp4",d; print("TVX_SPIDER_DEX_PILOT_OK")'
 ps -p "$PID" -o pid,rss,%cpu,etime
+echo "===== TVX UNIFIED CATALOG BRIDGE ====="
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$TVX_SERVER" TVX_DB="$W/bridge.sqlite3" python3 - <<'PY'
+import tvx,t4_catalog
+from spider_adapter import SpiderClient
+source={"id":"local_dex","authorized":True,"format":"spider","site_key":"dex","kinds":{"movie":"movie"}}
+client=SpiderClient(source)
+assert client.home()["class"][0]["type_id"]=="movie"
+assert t4_catalog.ingest(source)==1
+total,rows=tvx.catalog()
+assert total==1
+item=rows[0]["id"]
+assert t4_catalog.episodes(item)==["正片"]
+offers,known=t4_catalog.resolve(item,"正片",sources={"local_dex":source})
+assert known and offers[0]["url"]=="https://example.org/fixture.mp4"
+print("TVX_SPIDER_CATALOG_BRIDGE_OK")
+PY
 echo "Fixture URL is intentionally synthetic; no external provider or real playback tested."
