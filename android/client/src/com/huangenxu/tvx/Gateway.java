@@ -68,7 +68,7 @@ final class Gateway {
                 if(!failed.contains(o.id))result.add(o);
             }catch(IllegalArgumentException ignored){}
         }
-        Collections.sort(result,Comparator.comparingInt(o->o.priority));
+        Collections.sort(result,(a1,b1)->Integer.compare(a1.priority,b1.priority));
         return result;
     }
     static final class Offer {
