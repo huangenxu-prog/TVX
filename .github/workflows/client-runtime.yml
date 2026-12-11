@@ -1,0 +1,76 @@
+name: TVX API23 ARM32 runtime acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/client-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  arm32-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-33 build-tools;33.0.2 emulator system-images;android-23;default;armeabi-v7a'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Create API23 ARM32 virtual device
+        run: |
+          set -euo pipefail
+          mkdir -p runtime-evidence
+          printf 'no\n' | avdmanager create avd --force --name tvx_api23_arm --package 'system-images;android-23;default;armeabi-v7a'
+          "$ANDROID_HOME/emulator/emulator" -version
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Compile client with local fixture gateway
+        run: bash android/client/build.sh -PtvxGateway=http://10.0.2.2:8877
+      - name: Generate fixture media
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          bash android/client/generate_fixtures.sh /tmp/tvx-fixtures
+      - name: Boot ARM32 emulator and run real UI and IJK tests
+        run: |
+          set -euo pipefail
+          mkdir -p runtime-evidence
+          python3 android/client/mock_gateway.py --media-dir /tmp/tvx-fixtures --media-base http://10.0.2.2:8877 >runtime-evidence/gateway.log 2>&1 &
+          FIXTURE_PID=$!
+          "$ANDROID_HOME/emulator/emulator" -avd tvx_api23_arm -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel off -memory 1536 -skin 1280x720 >runtime-evidence/emulator.log 2>&1 &
+          EMULATOR_PID=$!
+          trap 'adb logcat -d >runtime-evidence/logcat.txt 2>&1 || true; kill "$FIXTURE_PID" "$EMULATOR_PID" 2>/dev/null || true' EXIT
+          booted=0
+          for i in $(seq 1 240); do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              tail -n 100 runtime-evidence/emulator.log
+              exit 1
+            fi
+            if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+              booted=1
+              break
+            fi
+            sleep 5
+          done
+          test "$booted" = 1
+          adb shell getprop >runtime-evidence/device-properties.txt
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          python3 android/client/verify_emulator.py --apk client-output/TVX-arm32-development.apk --output runtime-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TVX-API23-ARM32-runtime-evidence
+          path: runtime-evidence/
+          if-no-files-found: warn
+          retention-days: 14
