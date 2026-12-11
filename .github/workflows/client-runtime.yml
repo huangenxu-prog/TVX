@@ -27,14 +27,17 @@ jobs:
           mkdir -p runtime-evidence
           sudo apt-get update
           sudo apt-get install -y libpulse0 libgl1 libegl1 libxkbcommon0 libxcb1 libx11-6 libxcomposite1 libxi6 libxtst6 libnss3 libasound2t64
-          ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64" | tee runtime-evidence/emulator-host-libraries.txt
-          if grep -q 'not found' runtime-evidence/emulator-host-libraries.txt; then exit 1; fi
+          # The emulator launcher sets its own bundled Qt/QEMU library search path.
+          # Raw ldd on a QEMU executable without that environment is diagnostic only.
+          find "$ANDROID_HOME/emulator" -maxdepth 4 -type f \( -name 'qemu-system-*' -o -name 'libQt*Core*' -o -name 'libtcmalloc*' \) | sort > runtime-evidence/emulator-inventory.txt
+          ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64" > runtime-evidence/emulator-host-libraries.txt 2>&1 || true
+          "$ANDROID_HOME/emulator/emulator" -version 2>&1 | tee runtime-evidence/emulator-version.txt
       - name: Create API23 ARM32 virtual device
         run: |
           set -euo pipefail
           mkdir -p runtime-evidence
           printf 'no\n' | avdmanager create avd --force --name tvx_api23_arm --package 'system-images;android-23;default;armeabi-v7a'
-          "$ANDROID_HOME/emulator/emulator" -version 2>&1 | tee runtime-evidence/emulator-version.txt
+          "$ANDROID_HOME/emulator/emulator" -list-avds | tee runtime-evidence/avds.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
