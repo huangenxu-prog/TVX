@@ -1,0 +1,25 @@
+[Unit]
+Description=TVX catalog gateway (local pilot)
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=tvx
+WorkingDirectory=/opt/tvx/server
+Environment=TVX_DB=/var/lib/tvx/catalog.sqlite3
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/tvx/server/tvx.py serve --host 127.0.0.1 --port 8766
+Restart=on-failure
+RestartSec=5
+MemoryHigh=300M
+MemoryMax=500M
+CPUWeight=20
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
