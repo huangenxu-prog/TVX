@@ -1,0 +1,67 @@
+name: TVX client development
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android/client/**'
+      - '.github/workflows/client-development.yml'
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-33 build-tools;33.0.2'
+          log-accepted-android-sdk-licenses: 'false'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Compile independent client
+        run: bash android/client/build.sh
+      - name: Verify package
+        run: |
+          set -euo pipefail
+          APK=client-output/TVX-arm32-development.apk
+          TOOLS="$ANDROID_HOME/build-tools/33.0.2"
+          "$TOOLS/aapt" dump badging "$APK" | tee client-output/badging.txt
+          grep -q "package: name='com.huangenxu.tvx'" client-output/badging.txt
+          grep -q "launchable-activity: name='com.huangenxu.tvx.MainActivity'" client-output/badging.txt
+          python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); abis={n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; print(abis); assert abis=={"armeabi-v7a"}' "$APK"
+          "$TOOLS/apksigner" verify --min-sdk-version 21 "$APK"
+      - name: Verify mock API routes and fallback
+        run: |
+          set -euo pipefail
+          python3 android/client/mock_gateway.py > /tmp/tvx-fixture.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          python3 - <<'PY'
+          import json, time, urllib.request, urllib.error
+          def get(path):
+              return json.load(urllib.request.urlopen("http://127.0.0.1:8877"+path,timeout=3))
+          for _ in range(20):
+              try:
+                  get("/health")
+                  break
+              except OSError:
+                  time.sleep(.2)
+          assert get("/v1/catalog")["total"]==24
+          assert get("/v1/catalog?kind=movie")["total"]==8
+          assert get("/v1/detail?id=fixture-1")["item"]["id"]=="fixture-1"
+          assert get("/v1/episodes?id=fixture-1")["episodes"]==["正片"]
+          assert len(get("/v1/play?id=fixture-1")["offers"])==2
+          assert get("/v1/play?id=fixture-1&failed_offer_ids=fixture-mp4")["offers"][0]["format"]=="hls"
+          assert get("/v1/live")["channels"][0]["id"]=="fixture-live"
+          assert len(get("/v1/live/play?id=fixture-live")["offers"])==2
+          print("MOCK_CONTRACT_OK")
+          PY
+      # Compile-only CI: no acceptance APK delivered until actual validation.
