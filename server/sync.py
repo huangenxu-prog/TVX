@@ -22,7 +22,7 @@ def refresh_one(s,cache_dir):
                                          cache_dir/"blender-config.json",openfilm_sync.validate)
         print("CONFIG",source,mode,flush=True)
         rows=[openfilm_sync.resolve(f) for f in config["films"]]
-    elif kind=="t4":
+    elif kind in ("t4","spider"):
         return t4_catalog.ingest(s)
     elif kind=="cms":
         rows=cms_adapter.snapshot(s)
