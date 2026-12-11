@@ -26,9 +26,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p runtime-evidence
-          sudo apt-get update
-          sudo apt-get install -y libpulse0 libgl1 libegl1 libxkbcommon0 libxcb1 libx11-6 libxcomposite1 libxi6 libxtst6 libnss3 libasound2t64
-          sudo apt-get install -y ffmpeg
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y libpulse0 libgl1 libegl1 libxkbcommon0 libxcb1 libx11-6 libxcomposite1 libxi6 libxtst6 libnss3 libasound2t64
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y ffmpeg
           # The emulator launcher sets its own bundled Qt/QEMU library search path.
           # Raw ldd on a QEMU executable without that environment is diagnostic only.
           find "$ANDROID_HOME/emulator" -maxdepth 4 -type f \( -name 'qemu-system-*' -o -name 'libQt*Core*' -o -name 'libtcmalloc*' \) | sort > runtime-evidence/emulator-inventory.txt
@@ -42,7 +42,7 @@ jobs:
           export ANDROID_AVD_HOME="$RUNNER_TEMP/tvx-avds"
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          printf 'no\n' | avdmanager create avd --force --name tvx_api28_x86 --package 'system-images;android-23;default;armeabi-v7a' --path "$ANDROID_AVD_HOME/tvx_api28_x86.avd" 2>&1 | tee runtime-evidence/avd-create.txt
+          printf 'no\n' | avdmanager create avd --force --name tvx_api28_x86 --package 'system-images;android-28;google_apis;x86' --path "$ANDROID_AVD_HOME/tvx_api28_x86.avd" 2>&1 | tee runtime-evidence/avd-create.txt
           avdmanager list avd 2>&1 | tee runtime-evidence/avdmanager-list.txt
           ls -la "$ANDROID_AVD_HOME" | tee runtime-evidence/avd-directory.txt
           test -s "$ANDROID_AVD_HOME/tvx_api28_x86.ini"
@@ -60,8 +60,8 @@ jobs:
       - name: Generate fixture media
         run: |
           if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y ffmpeg
           fi
           bash android/client/generate_fixtures.sh /tmp/tvx-fixtures
       - name: Boot translated emulator and run real UI and IJK tests
