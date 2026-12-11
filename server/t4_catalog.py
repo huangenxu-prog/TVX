@@ -7,6 +7,10 @@ from contextlib import closing
 from pathlib import Path
 import tvx
 from t4_adapter import T4Client
+from spider_adapter import SpiderClient
+
+def provider_client(source):
+    return SpiderClient(source) if source.get('format') == 'spider' else T4Client(source)
 
 def schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS t4_offers(
@@ -23,7 +27,7 @@ def source_config():
     config=json.loads(path.read_text(encoding="utf-8"))
     sources={}
     for s in config["sources"]:
-        if s.get("format")=="t4" and s.get("authorized") is True:
+        if s.get("format") in ("t4","spider") and s.get("authorized") is True:
             if s["id"] in sources:
                 raise ValueError("duplicate T4 source")
             sources[s["id"]]=s
@@ -32,7 +36,7 @@ def source_config():
 def ingest(s,client=None):
     if s.get("authorized") is not True or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",s["id"]):
         raise ValueError("invalid or unapproved source")
-    client=client or T4Client(s)
+    client=client or provider_client(s)
     source=s["id"]
     limit=int(s.get("limit",24))
     if not 1<=limit<=50:
@@ -83,7 +87,7 @@ def episodes(item):
         return [r[0] for r in db.execute("""SELECT episode FROM offers WHERE item=?
             UNION SELECT episode FROM t4_offers WHERE item=? ORDER BY episode""",(item,item))]
 
-def resolve(item,episode=None,sources=None,client_factory=T4Client):
+def resolve(item,episode=None,sources=None,client_factory=provider_client):
     sources=source_config() if sources is None else sources
     with closing(tvx.connect()) as db:
         rows=[dict(r) for r in db.execute("SELECT * FROM t4_offers WHERE item=? ORDER BY priority,source,flag,token",(item,))]
