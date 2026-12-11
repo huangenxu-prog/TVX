@@ -1,24 +1,62 @@
-"""Refresh operator-configured, authorized catalogs sequentially."""
+"""Unified sequential refresh, keeping each source snapshot independent."""
 import argparse
 import json
 import sys
+from pathlib import Path
+import archive_adapter
+import cms_adapter
+import github_config
+import openfilm_sync
 import tvx
 
-def main():
-    p=argparse.ArgumentParser()
-    p.add_argument("config")
-    args=p.parse_args()
-    with open(args.config,encoding="utf-8") as f:
-        sources=json.load(f)["sources"]
+def refresh_one(s,cache_dir):
+    kind=s.get("format","manifest")
+    source=s["id"]
+    if s.get("authorized") is not True:
+        raise ValueError("operator must confirm authorization")
+    if kind=="blender":
+        if source!="blender_official":
+            raise ValueError("unexpected Blender source ID")
+        config,mode=github_config.cached(openfilm_sync.REPO,openfilm_sync.PATH,"main",
+                                         cache_dir/"blender-config.json",openfilm_sync.validate)
+        print("CONFIG",source,mode,flush=True)
+        rows=[openfilm_sync.resolve(f) for f in config["films"]]
+    elif kind=="cms":
+        rows=cms_adapter.snapshot(s)
+    elif kind=="archive":
+        if source!="archive_prelinger_pilot":
+            raise ValueError("unexpected Archive pilot ID")
+        rows=archive_adapter.snapshot(int(s.get("limit",12)))
+    elif kind=="manifest":
+        rows=tvx.load_manifest(s["manifest"])
+    else:
+        raise ValueError("unsupported source format")
+    return tvx.refresh(source,rows,int(s.get("priority",100)))
+
+def run(sources,cache_dir,runner=refresh_one):
+    ids=[s["id"] for s in sources]
+    if len(set(ids))!=len(ids):
+        raise ValueError("duplicate source IDs")
     failed=0
     for s in sources:
         try:
-            count=tvx.refresh(s["id"],tvx.load_manifest(s["manifest"]),s.get("priority",100))
-            print(s["id"],"OK",count,flush=True)
+            count=runner(s,cache_dir)
+            print("SYNC_OK",s["id"],count,flush=True)
         except Exception as e:
             failed+=1
-            print(s.get("id","unknown"),"FAILED",type(e).__name__,file=sys.stderr,flush=True)
+            print("SYNC_FAILED",s["id"],type(e).__name__,file=sys.stderr,flush=True)
     return int(failed>0)
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("config",nargs="?",type=Path)
+    p.add_argument("--cache-dir",type=Path,default=Path("/var/lib/tvx"))
+    args=p.parse_args()
+    if args.config:
+        sources=json.loads(args.config.read_text(encoding="utf-8"))["sources"]
+    else:
+        sources=[{"id":"blender_official","format":"blender","authorized":True,"priority":10}]
+    return run(sources,args.cache_dir)
 
 if __name__=="__main__":
     sys.exit(main())
