@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   arm32-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
@@ -21,12 +21,20 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-33 build-tools;33.0.2 emulator system-images;android-23;default;armeabi-v7a'
           log-accepted-android-sdk-licenses: 'false'
+      - name: Install emulator host libraries
+        run: |
+          set -euo pipefail
+          mkdir -p runtime-evidence
+          sudo apt-get update
+          sudo apt-get install -y libpulse0 libgl1 libegl1 libxkbcommon0 libxcb1 libx11-6 libxcomposite1 libxi6 libxtst6 libnss3 libasound2t64
+          ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64" | tee runtime-evidence/emulator-host-libraries.txt
+          if grep -q 'not found' runtime-evidence/emulator-host-libraries.txt; then exit 1; fi
       - name: Create API23 ARM32 virtual device
         run: |
           set -euo pipefail
           mkdir -p runtime-evidence
           printf 'no\n' | avdmanager create avd --force --name tvx_api23_arm --package 'system-images;android-23;default;armeabi-v7a'
-          "$ANDROID_HOME/emulator/emulator" -version
+          "$ANDROID_HOME/emulator/emulator" -version 2>&1 | tee runtime-evidence/emulator-version.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -48,7 +56,7 @@ jobs:
           FIXTURE_PID=$!
           "$ANDROID_HOME/emulator/emulator" -avd tvx_api23_arm -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel off -memory 1536 -skin 1280x720 >runtime-evidence/emulator.log 2>&1 &
           EMULATOR_PID=$!
-          trap 'adb logcat -d >runtime-evidence/logcat.txt 2>&1 || true; kill "$FIXTURE_PID" "$EMULATOR_PID" 2>/dev/null || true' EXIT
+          trap 'timeout 30 adb logcat -d >runtime-evidence/logcat.txt 2>&1 || true; kill "$FIXTURE_PID" "$EMULATOR_PID" 2>/dev/null || true' EXIT
           booted=0
           for i in $(seq 1 240); do
             if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
