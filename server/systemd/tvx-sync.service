@@ -1,0 +1,23 @@
+[Unit]
+Description=TVX approved catalog refresh
+After=network-online.target tvx.service
+Wants=network-online.target
+Requires=tvx.service
+
+[Service]
+Type=oneshot
+User=tvx
+DynamicUser=yes
+StateDirectory=tvx
+WorkingDirectory=/opt/tvx/server
+Environment=TVX_DB=/var/lib/tvx/catalog.sqlite3
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/tvx/server/sync.py --cache-dir /var/lib/tvx
+TimeoutStartSec=180
+MemoryMax=300M
+CPUWeight=20
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
