@@ -38,6 +38,8 @@ def connect():
     CREATE INDEX IF NOT EXISTS offers_item ON offers(item,priority);
     CREATE INDEX IF NOT EXISTS items_kind ON items(kind,title);
     """)
+    from t4_catalog import schema
+    schema(db)
     return db
 
 def media_url(value):
@@ -102,11 +104,13 @@ def refresh(source, rows, priority=100):
                 picture=CASE WHEN items.picture='' THEN excluded.picture ELSE items.picture END,
                 description=CASE WHEN items.description='' THEN excluded.description ELSE items.description END""", item)
             db.executemany("INSERT OR IGNORE INTO offers VALUES(?,?,?,?,?)", offers)
-        db.execute("DELETE FROM items WHERE NOT EXISTS (SELECT 1 FROM offers WHERE offers.item=items.id)")
+        db.execute("DELETE FROM items WHERE NOT EXISTS (SELECT 1 FROM offers WHERE offers.item=items.id) AND NOT EXISTS (SELECT 1 FROM t4_offers WHERE t4_offers.item=items.id)")
     return len(prepared)
 
-def catalog(kind="", query="", page=1, ids=None):
+def catalog(kind="", query="", page=1, ids=None, direct_only=False):
     where, args = ["1=1"], []
+    if direct_only:
+        where.append("EXISTS (SELECT 1 FROM offers WHERE offers.item=items.id)")
     if kind:
         where.append("kind=?")
         args.append(kind)
@@ -159,14 +163,24 @@ class Handler(BaseHTTPRequestHandler):
             elif p.path == "/v1/catalog":
                 count, rows = catalog(get("kind"),get("q"),page)
                 result = {"total":count,"page":page,"items":rows}
+            elif p.path == "/v1/episodes":
+                from t4_catalog import episodes
+                result = {"episodes":episodes(get("id"))}
             elif p.path == "/v1/play":
-                rows = offers_for(get("id"),get("episode") or None)
+                from t4_catalog import resolve
+                episode = get("episode") or None
+                rows = offers_for(get("id"),episode)
+                if not rows or get("resolver") == "t4":
+                    dynamic,known = resolve(get("id"),episode)
+                    rows = dynamic if get("resolver") == "t4" else rows + dynamic
+                    if not rows and known:
+                        return self.send_json({"error":"resolver unavailable","offers":[]},503)
                 result = {"offers":rows}
                 if not rows:
                     return self.send_json(result,404)
             elif p.path in ("/vod","/api.php/provide/vod/","/api.php/provide/vod"):
                 ids = get("ids").split(",") if get("ids") else None
-                count, rows = catalog(get("t"),get("wd") or get("key"),page,ids)
+                count, rows = catalog(get("t"),get("wd") or get("key"),page,ids,direct_only=True)
                 result = {"code":1,"msg":"ok","page":page,"pagecount":(count+PAGE-1)//PAGE,
                           "limit":PAGE,"total":count,"list":[vod(r,ids is not None) for r in rows],
                           "class":[{"type_id":k,"type_name":v} for k,v in CATEGORIES.items()]}
