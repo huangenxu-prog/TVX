@@ -1,5 +1,6 @@
 """Local development fixture only. Not a production resolver or source."""
 import json
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from pathlib import Path
@@ -32,9 +33,19 @@ class Handler(BaseHTTPRequestHandler):
         if p.path in ("/fixture.mp4","/fixture.m3u8") or (p.path.startswith("/fixture") and p.path.endswith(".ts") and "/" not in p.path[1:]):
             f=self.server.media_dir/p.path[1:]
             if f.is_file():
-                data=f.read_bytes();self.send_response(200)
+                data=f.read_bytes()
+                start,end=0,len(data)-1
+                requested=self.headers.get("Range")
+                if requested:
+                    m=re.fullmatch(r"bytes=(\d+)-(\d*)",requested)
+                    if not m or int(m[1])>=len(data) or (m[2] and int(m[2])<int(m[1])):
+                        self.send_response(416);self.send_header("Content-Range",f"bytes */{len(data)}");self.end_headers();return
+                    start=int(m[1]);end=min(end,int(m[2])) if m[2] else end
+                self.send_response(206 if requested else 200)
                 self.send_header("Content-Type",{"mp4":"video/mp4","m3u8":"application/vnd.apple.mpegurl","ts":"video/mp2t"}[f.suffix[1:]])
-                self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data);return
+                self.send_header("Accept-Ranges","bytes")
+                if requested:self.send_header("Content-Range",f"bytes {start}-{end}/{len(data)}")
+                self.send_header("Content-Length",str(end-start+1));self.end_headers();self.wfile.write(data[start:end+1]);return
         return self.reply(dict(error="not found"),404)
     def reply(self,obj,status=200):
         body=json.dumps(obj,ensure_ascii=False).encode()
