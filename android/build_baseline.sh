@@ -54,7 +54,7 @@ git diff --binary > "$OUT/TVX-upstream.patch"
 printf '%s\n' "$REV" > "$OUT/UPSTREAM_COMMIT.txt"
 cp LICENSE "$OUT/LICENSE-AGPL-3.0.txt"
 # Archive tracked source including local modifications; do not include signing keys.
-git ls-files -z | tar --null -T - --exclude='signing' --exclude='signing/*' -czf "$OUT/TVX-corresponding-source.tar.gz"
+git ls-files -z | tar --exclude='signing' --exclude='signing/*' -czf "$OUT/TVX-corresponding-source.tar.gz" --null -T -
 cd "$OUT"
 sha256sum *.apk > SHA256SUMS.txt
 echo TVX_ANDROID_BASELINE_BUILD_OK
