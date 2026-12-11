@@ -73,7 +73,20 @@ jobs:
           grep -Fxq tvx_api28_x86 runtime-evidence/avds-before-boot.txt
           python3 android/client/mock_gateway.py --media-dir /tmp/tvx-fixtures --media-base http://10.0.2.2:8877 >runtime-evidence/gateway.log 2>&1 &
           FIXTURE_PID=$!
-          "$ANDROID_HOME/emulator/emulator" -avd tvx_api28_x86 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel off -memory 1536 -skin 1280x720 >runtime-evidence/emulator.log 2>&1 &
+          # Prefer KVM on hosted Linux; fall back to the emulator's explicit TCG opt-in.
+          if [ -c /dev/kvm ]; then
+            sudo chmod 0666 /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -accel-check >runtime-evidence/accel-check.txt 2>&1 || true
+          cat runtime-evidence/accel-check.txt
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ] && grep -qi 'KVM.*usable' runtime-evidence/accel-check.txt; then
+            ACCEL=on
+          else
+            export ANDROID_I_WANT_MY_TCG=yes
+            ACCEL=off
+          fi
+          echo "accel=$ACCEL" | tee runtime-evidence/accel-mode.txt
+          "$ANDROID_HOME/emulator/emulator" -avd tvx_api28_x86 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel "$ACCEL" -memory 1536 -skin 1280x720 >runtime-evidence/emulator.log 2>&1 &
           EMULATOR_PID=$!
           trap 'timeout 30 adb logcat -d >runtime-evidence/logcat.txt 2>&1 || true; kill "$FIXTURE_PID" "$EMULATOR_PID" 2>/dev/null || true' EXIT
           booted=0
