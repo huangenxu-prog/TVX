@@ -1,0 +1,52 @@
+name: TVX TVBoxOS ARM32 pilot
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android/build_tvboxos_pilot.sh'
+      - '.github/workflows/tvboxos-pilot.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-33 build-tools;30.0.3 build-tools;33.0.2'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Build TVBoxOS java32
+        run: bash android/build_tvboxos_pilot.sh
+      - name: Verify metadata, ABI and signing
+        run: |
+          set -euo pipefail
+          APK=tvboxos-output/TVX-TVBoxOS-arm32-debug.apk
+          TOOLS="$ANDROID_HOME/build-tools/33.0.2"
+          "$TOOLS/aapt" dump badging "$APK" | tee tvboxos-output/APK.badging.txt
+          grep -q "package: name='com.huangenxu.tvx.compat'" tvboxos-output/APK.badging.txt
+          grep -q "sdkVersion:'19'" tvboxos-output/APK.badging.txt
+          python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); abis={n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; print(abis); assert abis=={"armeabi-v7a"}' "$APK"
+          "$TOOLS/apksigner" verify --min-sdk-version 19 --verbose "$APK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TVX-TVBoxOS-ARM32-APK
+          path: tvboxos-output/TVX-TVBoxOS-arm32-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TVX-TVBoxOS-corresponding-source
+          path: |
+            tvboxos-output/TVX-corresponding-source.tar.gz
+            tvboxos-output/TVX-upstream.patch
+            tvboxos-output/UPSTREAM_COMMIT.txt
+            tvboxos-output/LICENSE-AGPL-3.0.txt
+            tvboxos-output/SHA256SUMS.txt
+            tvboxos-output/APK.badging.txt
+          if-no-files-found: error
