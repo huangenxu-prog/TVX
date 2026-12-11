@@ -8,6 +8,7 @@ import cms_adapter
 import github_config
 import openfilm_sync
 import tvx
+import t4_catalog
 
 def refresh_one(s,cache_dir):
     kind=s.get("format","manifest")
@@ -21,6 +22,8 @@ def refresh_one(s,cache_dir):
                                          cache_dir/"blender-config.json",openfilm_sync.validate)
         print("CONFIG",source,mode,flush=True)
         rows=[openfilm_sync.resolve(f) for f in config["films"]]
+    elif kind=="t4":
+        return t4_catalog.ingest(s)
     elif kind=="cms":
         rows=cms_adapter.snapshot(s)
     elif kind=="archive":
@@ -52,8 +55,9 @@ def main():
     p.add_argument("config",nargs="?",type=Path)
     p.add_argument("--cache-dir",type=Path,default=Path("/var/lib/tvx"))
     args=p.parse_args()
-    if args.config:
-        sources=json.loads(args.config.read_text(encoding="utf-8"))["sources"]
+    config=args.config or args.cache_dir/"sources.local.json"
+    if args.config or config.exists():
+        sources=json.loads(config.read_text(encoding="utf-8"))["sources"]
     else:
         sources=[{"id":"blender_official","format":"blender","authorized":True,"priority":10}]
     return run(sources,args.cache_dir)
