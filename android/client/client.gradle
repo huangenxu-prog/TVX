@@ -19,6 +19,12 @@ android {
         buildConfigField 'String', 'DEFAULT_GATEWAY', groovy.json.JsonOutput.toJson(gateway)
     }
 
+    packagingOptions {
+        jniLibs {
+            keepDebugSymbols += ['**/libijkffmpeg.so', '**/libijksdl.so', '**/libplayer.so']
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8

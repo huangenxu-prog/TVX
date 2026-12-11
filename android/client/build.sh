@@ -24,6 +24,7 @@ for lib in ijkffmpeg ijksdl player; do
   cp "player/src/main/jniLibs/armeabi-v7a/lib${lib}.so" "$STAGE/src/main/jniLibs/armeabi-v7a/"
 done
 cp LICENSE "$STAGE/src/main/assets/TVBoxOS-LICENSE.txt"
+cp "$ROOT/android/client/notices/"*.txt "$STAGE/src/main/assets/"
 cp "$ROOT/android/client/PLAYER-SOURCE.md" "$STAGE/src/main/assets/"
 cp "$ROOT/android/client/AndroidManifest.xml" "$STAGE/src/main/AndroidManifest.xml"
 cp -R "$ROOT/android/client/res" "$STAGE/src/main/"

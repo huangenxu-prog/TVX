@@ -111,9 +111,9 @@ public final class MainActivity extends Activity {
     }
     private void message(String text){
         body.removeAllViews();TextView t=label(text,24,MUTED);body.addView(t,new LinearLayout.LayoutParams(-1,0,1));
-        TextView retry=button(base().isEmpty()?"设置服务地址":"重试",()->{
+        TextView retryButton=button(base().isEmpty()?"设置服务地址":"重试",()->{
             if(base().isEmpty())settings();else if(retry!=null)retry.run();
-        },PANEL);body.addView(retry,new LinearLayout.LayoutParams(-1,dp(50)));retry.requestFocus();
+        },PANEL);body.addView(retryButton,new LinearLayout.LayoutParams(-1,dp(50)));retryButton.requestFocus();
     }
     private void settings(){
         EditText field=new EditText(this);field.setSingleLine(true);field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);

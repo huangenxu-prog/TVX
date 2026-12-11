@@ -38,6 +38,16 @@ jobs:
           grep -q "sdkVersion:'23'" client-output/badging.txt
           grep -q "launchable-activity: name='com.huangenxu.tvx.MainActivity'" client-output/badging.txt
           python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); abis={n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; print(abis); assert abis=={"armeabi-v7a"}; assert {n.rsplit("/",1)[-1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}=={"libijkffmpeg.so","libijksdl.so","libplayer.so"}; assert "assets/TVBoxOS-LICENSE.txt" in z.namelist()' "$APK"
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          root = Path(".tvx-client-upstream/player/src/main/jniLibs/armeabi-v7a")
+          with ZipFile("client-output/TVX-arm32-development.apk") as apk:
+              for name in ("libijkffmpeg.so", "libijksdl.so", "libplayer.so"):
+                  assert apk.read("lib/armeabi-v7a/" + name) == (root / name).read_bytes(), name
+              assert "assets/IJK-Java-Apache-2.0.txt" in apk.namelist()
+              assert "assets/FFmpeg-LGPL-2.1.txt" in apk.namelist()
+          PY
           "$TOOLS/apksigner" verify --min-sdk-version 23 "$APK"
   fixture-contract:
     runs-on: ubuntu-latest
