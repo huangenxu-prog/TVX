@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the installed TVX ARM32 build via D-pad only on a local API 23 emulator."""
+"""Exercise the installed TVX ARM32 build via D-pad only on a native or explicitly translated emulator."""
 import argparse
 import json
 import re
@@ -113,13 +113,21 @@ def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--apk", required=True)
     cli.add_argument("--output", required=True, type=Path)
+    cli.add_argument("--translated-api28", action="store_true", help="Partial coverage: API 28 x86 with ARMv7 native bridge")
     args = cli.parse_args()
     out = args.output
     out.mkdir(parents=True, exist_ok=True)
     assert adb("shell", "getprop", "ro.kernel.qemu") == "1"
-    assert adb("shell", "getprop", "ro.build.version.sdk") == "23"
+    sdk = adb("shell", "getprop", "ro.build.version.sdk")
     abi = adb("shell", "getprop", "ro.product.cpu.abi")
-    assert abi == "armeabi-v7a", abi
+    abis = adb("shell", "getprop", "ro.product.cpu.abilist")
+    bridge = adb("shell", "getprop", "ro.dalvik.vm.native.bridge")
+    (out / "coverage.json").write_text(json.dumps(dict(sdk=sdk, abi=abi, abis=abis, native_bridge=bridge, translated=args.translated_api28, target_device_verified=False), indent=2))
+    if args.translated_api28:
+        assert sdk == "28" and abi in ("x86", "x86_64"), (sdk, abi)
+        assert "armeabi-v7a" in abis.split(",") and bridge not in ("", "0"), (abis, bridge)
+    else:
+        assert sdk == "23" and abi == "armeabi-v7a", (sdk, abi)
     print(adb("install", "-r", args.apk), flush=True)
     assert adb("shell", "pm", "clear", PACKAGE) == "Success"
     adb("logcat", "-c")
@@ -127,7 +135,7 @@ def main():
     adb("shell", "am", "start", "-n", MAIN)
     wait_for(lambda: visible("测试影视 8"), "home cards did not render")
     shot(out, "01-home")
-    record("API 23 ARM32 launch and 4×2 home")
+    record("translated API 28 launch and 4×2 home" if args.translated_api28 else "API 23 ARM32 launch and 4×2 home")
     initial_pss = memory(out, "home")
 
     select("测试影视 1")
