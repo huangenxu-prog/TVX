@@ -36,8 +36,19 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p runtime-evidence
-          printf 'no\n' | avdmanager create avd --force --name tvx_api23_arm --package 'system-images;android-23;default;armeabi-v7a'
+          # Use the same explicit absolute AVD directory in both SDK tools.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/tvx-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'no\n' | avdmanager create avd --force --name tvx_api23_arm --package 'system-images;android-23;default;armeabi-v7a' --path "$ANDROID_AVD_HOME/tvx_api23_arm.avd" 2>&1 | tee runtime-evidence/avd-create.txt
+          avdmanager list avd 2>&1 | tee runtime-evidence/avdmanager-list.txt
+          ls -la "$ANDROID_AVD_HOME" | tee runtime-evidence/avd-directory.txt
+          test -s "$ANDROID_AVD_HOME/tvx_api23_arm.ini"
+          test -s "$ANDROID_AVD_HOME/tvx_api23_arm.avd/config.ini"
+          cp "$ANDROID_AVD_HOME/tvx_api23_arm.ini" runtime-evidence/avd.ini
+          cp "$ANDROID_AVD_HOME/tvx_api23_arm.avd/config.ini" runtime-evidence/avd-config.ini
           "$ANDROID_HOME/emulator/emulator" -list-avds | tee runtime-evidence/avds.txt
+          grep -Fxq tvx_api23_arm runtime-evidence/avds.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -55,6 +66,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p runtime-evidence
+          test -s "$ANDROID_AVD_HOME/tvx_api23_arm.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | tee runtime-evidence/avds-before-boot.txt
+          grep -Fxq tvx_api23_arm runtime-evidence/avds-before-boot.txt
           python3 android/client/mock_gateway.py --media-dir /tmp/tvx-fixtures --media-base http://10.0.2.2:8877 >runtime-evidence/gateway.log 2>&1 &
           FIXTURE_PID=$!
           "$ANDROID_HOME/emulator/emulator" -avd tvx_api23_arm -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel off -memory 1536 -skin 1280x720 >runtime-evidence/emulator.log 2>&1 &
