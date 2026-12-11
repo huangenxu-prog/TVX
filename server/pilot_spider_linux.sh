@@ -64,6 +64,54 @@ JAVA
 "$JAVAC_BIN" -cp "build/classes:libs/*" -d "$W/fixture-classes" "$W/TvxPilot.java"
 "$(dirname "$JAVAC_BIN")/jar" cf plugins/tvx-pilot.jar -C "$W/fixture-classes" .
 
+echo "===== LOCAL DEX FIXTURE ====="
+mkdir -p "$W/smali"
+cat > "$W/smali/TvxDex.smali" <<'SMALI'
+.class public Lcom/github/catvod/spider/TvxDex;
+.super Lcom/github/catvod/crawler/Spider;
+
+.method public constructor <init>()V
+    .registers 1
+    invoke-direct {p0}, Lcom/github/catvod/crawler/Spider;-><init>()V
+    return-void
+.end method
+
+.method public homeContent(Z)Ljava/lang/String;
+    .registers 3
+    const-string v0, "{\"class\":[{\"type_id\":\"movie\",\"type_name\":\"电影\"}],\"list\":[{\"vod_id\":\"dex-fixture\",\"vod_name\":\"Local DEX fixture\"}]}"
+    return-object v0
+.end method
+
+.method public categoryContent(Ljava/lang/String;Ljava/lang/String;ZLjava/util/HashMap;)Ljava/lang/String;
+    .registers 6
+    const-string v0, "{\"list\":[{\"vod_id\":\"dex-fixture\",\"vod_name\":\"Local DEX fixture\"}]}"
+    return-object v0
+.end method
+
+.method public detailContent(Ljava/util/List;)Ljava/lang/String;
+    .registers 3
+    const-string v0, "{\"list\":[{\"vod_id\":\"dex-fixture\",\"vod_name\":\"Local DEX fixture\",\"vod_year\":\"2008\",\"vod_play_from\":\"direct\",\"vod_play_url\":\"正片$fixture-token\"}]}"
+    return-object v0
+.end method
+
+.method public playerContent(Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ljava/lang/String;
+    .registers 5
+    const-string v0, "{\"parse\":0,\"url\":\"https://example.org/fixture.mp4\"}"
+    return-object v0
+.end method
+SMALI
+"$JAVA_BIN" -Xmx128m -cp "libs/dex2jar/*" com.googlecode.d2j.smali.SmaliCmd -o "$W/classes.dex" "$W/smali"
+test -s "$W/classes.dex"
+"$(dirname "$JAVAC_BIN")/jar" cf plugins/tvx-dex.jar -C "$W" classes.dex
+python3 - <<'PY'
+import json
+from pathlib import Path
+p=Path("config/spiders.json")
+d=json.loads(p.read_text())
+d["sites"].append({"key":"dex","name":"TVX DEX fixture","api":"csp_TvxDex","type":3,"jar":"plugins/tvx-dex.jar","ext":""})
+p.write_text(json.dumps(d))
+PY
+
 echo "===== LOCAL JVM START ====="
 "$JAVA_BIN" -Xms32m -Xmx192m -XX:ActiveProcessorCount=1 \
     --add-modules jdk.httpserver -Dfile.encoding=UTF-8 -Dtvbox.home="$PWD" \
@@ -88,4 +136,12 @@ print(json.dumps(d,ensure_ascii=False))
 PY
 ps -p "$PID" -o pid,rss,%cpu,etime
 echo "TVX_SPIDER_JVM_PILOT_OK"
-echo "DEX conversion and real authorized providers are NOT tested by this pilot."
+echo "===== DEX LOAD AND PLAYBACK CONTRACT ====="
+for action in 'home&filter=1' 'category&tid=movie&pg=1&filter=1' 'detail&ids=dex-fixture' 'player&flag=direct&id=fixture-token'; do
+    curl -fsS --max-time 10 "http://127.0.0.1:9978/api/spider/dex?do=$action"
+    echo
+done
+test -s plugins/tvx-dex-jvm.jar
+curl -fsS --max-time 10 'http://127.0.0.1:9978/api/spider/dex?do=player&flag=direct&id=fixture-token' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["url"]=="https://example.org/fixture.mp4",d; print("TVX_SPIDER_DEX_PILOT_OK")'
+ps -p "$PID" -o pid,rss,%cpu,etime
+echo "Fixture URL is intentionally synthetic; no external provider or real playback tested."
