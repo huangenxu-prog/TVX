@@ -38,17 +38,30 @@ jobs:
           grep -q "launchable-activity: name='com.huangenxu.tvx.MainActivity'" client-output/badging.txt
           python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); abis={n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; print(abis); assert abis=={"armeabi-v7a"}' "$APK"
           "$TOOLS/apksigner" verify --min-sdk-version 21 "$APK"
-      - name: Verify mock API routes and fallback
+  fixture-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate synthetic playback media
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          bash android/client/generate_fixtures.sh /tmp/tvx-fixtures
+      - name: Verify mock API, media and fallback
         run: |
           set -euo pipefail
-          python3 android/client/mock_gateway.py > /tmp/tvx-fixture.log 2>&1 &
+          python3 android/client/mock_gateway.py --media-dir /tmp/tvx-fixtures > /tmp/tvx-fixture.log 2>&1 &
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT
           python3 - <<'PY'
           import json, time, urllib.request, urllib.error
+          base="http://127.0.0.1:8877"
           def get(path):
-              return json.load(urllib.request.urlopen("http://127.0.0.1:8877"+path,timeout=3))
-          for _ in range(20):
+              return json.load(urllib.request.urlopen(base+path,timeout=3))
+          for _ in range(30):
               try:
                   get("/health")
                   break
@@ -56,12 +69,32 @@ jobs:
                   time.sleep(.2)
           assert get("/v1/catalog")["total"]==24
           assert get("/v1/catalog?kind=movie")["total"]==8
+          assert get("/v1/catalog?q=10")["total"]==1
           assert get("/v1/detail?id=fixture-1")["item"]["id"]=="fixture-1"
           assert get("/v1/episodes?id=fixture-1")["episodes"]==["正片"]
-          assert len(get("/v1/play?id=fixture-1")["offers"])==2
+          offers=get("/v1/play?id=fixture-1")["offers"]
+          assert len(offers)==2
           assert get("/v1/play?id=fixture-1&failed_offer_ids=fixture-mp4")["offers"][0]["format"]=="hls"
+          try:
+              get("/v1/play?id=fixture-1&failed_offer_ids=fixture-mp4,fixture-hls")
+          except urllib.error.HTTPError as e:
+              assert e.code==404
+          else:
+              raise AssertionError("exhausted offers must return 404")
           assert get("/v1/live")["channels"][0]["id"]=="fixture-live"
           assert len(get("/v1/live/play?id=fixture-live")["offers"])==2
-          print("MOCK_CONTRACT_OK")
+          with urllib.request.urlopen(urllib.request.Request(offers[0]["url"],headers={"Range":"bytes=0-31"})) as r:
+              assert r.status==206 and len(r.read())==32
+          with urllib.request.urlopen(offers[1]["url"]) as r:
+              lines=r.read().decode().splitlines()
+              assert lines[0]=="#EXTM3U"
+              segments=[line for line in lines if line.endswith(".ts")]
+              assert segments
+          for segment in segments:
+              with urllib.request.urlopen(base+"/"+segment) as r:
+                  assert r.read(1)==b"G"
+          print("MOCK_CONTRACT_AND_MEDIA_HTTP_OK")
           PY
-      # Compile-only CI: no acceptance APK delivered until actual validation.
+          ffmpeg -v error -i http://127.0.0.1:8877/fixture.mp4 -f null -
+          ffmpeg -v error -i http://127.0.0.1:8877/fixture.m3u8 -f null -
+          echo TVX_FIXTURE_DECODE_OK
