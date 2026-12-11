@@ -35,9 +35,10 @@ jobs:
           TOOLS="$ANDROID_HOME/build-tools/33.0.2"
           "$TOOLS/aapt" dump badging "$APK" | tee client-output/badging.txt
           grep -q "package: name='com.huangenxu.tvx'" client-output/badging.txt
+          grep -q "sdkVersion:'23'" client-output/badging.txt
           grep -q "launchable-activity: name='com.huangenxu.tvx.MainActivity'" client-output/badging.txt
-          python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); abis={n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; print(abis); assert abis=={"armeabi-v7a"}' "$APK"
-          "$TOOLS/apksigner" verify --min-sdk-version 21 "$APK"
+          python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); abis={n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; print(abis); assert abis=={"armeabi-v7a"}; assert {n.rsplit("/",1)[-1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}=={"libijkffmpeg.so","libijksdl.so","libplayer.so"}; assert "assets/TVBoxOS-LICENSE.txt" in z.namelist()' "$APK"
+          "$TOOLS/apksigner" verify --min-sdk-version 23 "$APK"
   fixture-contract:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -81,8 +82,12 @@ jobs:
               assert e.code==404
           else:
               raise AssertionError("exhausted offers must return 404")
-          assert get("/v1/live")["channels"][0]["id"]=="fixture-live"
-          assert len(get("/v1/live/play?id=fixture-live")["offers"])==2
+          assert get("/v1/live")["channels"][1]["name"]=="CCTV-1"
+          assert get("/v1/live/play?id=fixture-live")["offers"][0]["format"]=="hls"
+          assert get("/v1/play?id=fixture-2")["offers"][0]["offer_id"]=="missing"
+          assert get("/v1/play?id=fixture-2&failed_offer_ids=missing")["offers"][0]["format"]=="hls"
+          assert len(get("/v1/play?id=fixture-3")["offers"])==5
+          assert get("/v1/play?id=fixture-4")["offers"][0]["offer_id"]=="timeout"
           with urllib.request.urlopen(urllib.request.Request(offers[0]["url"],headers={"Range":"bytes=0-31"})) as r:
               assert r.status==206 and len(r.read())==32
           with urllib.request.urlopen(offers[1]["url"]) as r:

@@ -4,3 +4,6 @@ __pycache__/
 *.sqlite3-wal
 *.sqlite3-shm
 server/sources.local.json
+
+/.tvx-client-upstream/
+/client-output/

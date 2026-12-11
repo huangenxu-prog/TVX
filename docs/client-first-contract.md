@@ -1,74 +1,32 @@
-# TVX client-first integration contract
+# TVX 客户端 API v1
 
-Approved development order: client -> server -> integration. No additional
-unmodified upstream APK is a delivery milestone.
+目标设备为 MiTV4-ANSM0，Android 6.0.1 / API 23，armeabi-v7a。电视端向配置的 TVX 网关请求目录、详情和播放地址，并播放网关返回的授权媒体。构建可用 `-PtvxGateway=<URL>` 预设地址。离线验收使用本地模拟网关。
 
-## Phase 1: client
+## 请求与字段
 
-Target: MiTV4-ANSM0, Android 6.0.1/API 23, armeabi-v7a only.
-Reuse TVBoxOS playback components, not its source-centric navigation.
-Keep the previously approved TVX visual design and remote interaction.
-The client talks to one TVX gateway; no third-party Spider execution,
-source picker, provider account, cookie or parsing configuration in the
-normal client workflow.
+所有接口使用 GET。成功响应为 HTTP 200 和 UTF-8 JSON。路径与既有参数保持兼容，新增字段为可选项。客户端忽略未知字段。ID 与集号按原值 URL 编码，禁止客户端从它们推断影视源。
 
-Build the UI and playback against a deterministic mock gateway first.
-Use a local/authorized H.264/AAC MP4 and HLS fixture for player tests.
-Use real playback events, not simulated playback success.
-The base URL is configurable independently of source configuration.
+| 路径 | 参数 | 成功响应 |
+| --- | --- | --- |
+| `/health` | 无 | `{"status":"ok","items":24}`。仅诊断 |
+| `/v1/catalog` | `kind`、`q`、`pg`。缺省或空的 `kind` 表示全部，`pg` 从 1 开始 | `{"total":24,"page":1,"items":[…]}` |
+| `/v1/detail` | `id` | `{"item":{…}}` |
+| `/v1/episodes` | `id` | `{"episodes":["第1集","第2集"]}` |
+| `/v1/play` | `id`、`episode`、可选 `failed_offer_ids` | `{"offers":[…]}` |
+| `/v1/live` | 无 | `{"channels":[…]}` |
+| `/v1/live/play` | `id`、可选 `failed_offer_ids` | `{"offers":[…]}` |
 
-## Versioned client API
+- **影视条目**含 `id`、`title`、`kind`、`year`、`season`、`picture`、`description`。分类支持 `movie`、`series`、`show`、`animation`。每个 HTTP 页最多 24 条，首页每屏 8 张卡片。服务端对同一分类及查询保持稳定顺序。搜索应匹配片名，拼音和别名由服务端补齐。
+- **选集**是有序的非空字符串数组，可返回空数组。网关按自然顺序排列，播放接口接收相同标签。单片使用如 `正片` 的稳定标签。
+- **直播频道**含非空的 `id`、`name`，可选 `logo`。频道顺序用于上下键切换。默认进入上次已播出首帧且仍存在的频道，其次匹配 `CCTV-1`，再取第一项。空数组表示无授权频道。可选图片字段接受 HTTP(S) 绝对地址。
+- **播放地址**含稳定且不含逗号的 `offer_id`、HTTP(S) `url`、`format`（`mp4` 或 `hls`）以及可选的 `priority`、`headers`、`expires_at`。后者为 UTC Unix 秒。优先级按升序尝试，缺省为 100，同级保持网关顺序。请求头允许 `User-Agent`、`Referer`、`Origin`、`Accept`，网关不得返回账号、Cookie 或其他凭证。
 
-All responses JSON except the actual media URL. IDs are opaque strings.
-UTF-8; HTTP 200 on success. Unknown fields ignored by clients.
-The following is the v1 integration target; entries marked new/extended
-are not implemented by this document.
+## 播放与失败
 
-| Method | Route | Response | Current server status |
-| --- | --- | --- | --- |
-| GET | /health | status, items | existing |
-| GET | /v1/catalog?kind=&q=&pg=1 | total, page, items[] | existing |
-| GET | /v1/detail?id=... | item | new |
-| GET | /v1/episodes?id=... | episodes[] (strings) | existing |
-| GET | /v1/play?id=...&episode=... | offers[] | existing; extend as below |
-| GET | /v1/live | channels[] | new |
-| GET | /v1/live/play?id=... | offers[] | new |
+客户端对可用地址去重、排除过期地址并按优先级尝试。同一播放会话最多请求两次接口、尝试四条不同线路。首轮地址耗尽后，客户端可将已失败的 ID 作为逗号分隔字符串再次请求，网关须排除这些 ID。无可用地址返回 404 或空数组，暂时不可用返回 503。连续失败后由用户确认重试。用户切换频道或确认重试会开启新会话。
 
-Catalog item: id, title, kind, year, season, picture, description.
-Kinds: movie, series, show, animation; empty kind means home/all.
-Page size: 24; render eight cards per visible screen, not per HTTP page.
-Detail returns the same item fields.
-Episodes: ordered labels (server must provide natural episode order).
-Live channel: id, name, logo; empty list is valid.
+准备首帧及连续缓冲均有等待上限。点播换线保留进度，要求不同线路的时间轴一致。MP4 应支持 HTTP Range。HLS 必须能由 IJK 直接访问播放列表与分片。网关应优先提供适合旧电视的 H.264/AAC 线路。
 
-Playback offer: opaque offer_id, url, format (mp4/hls), headers (optional
-object), priority (ascending); optional expires_at. Existing direct offers
-lack format/headers/offer_id: normalize at the gateway before final
-integration. Never expose provider credentials. HTTP 404 means no
-available offer; 503 means temporarily unavailable. Other HTTP failures
-are shown as retryable or terminal as appropriate, never fake playback.
+## 阶段范围
 
-The client attempts returned compatible offers in order, once per offer.
-If all fail, a subsequent /v1/play or /v1/live/play request may provide
-failed_offer_ids (comma-separated opaque IDs); gateway excludes them and
-resolves the next authorized candidate. Bounded attempts; retain position
-when changing a VOD stream; no automatic retry loop. No source names in
-normal UI. Live returns to last available channel.
-
-## Phase 2: server
-
-Retain existing deployment and SQLite catalog. Implement missing/extended
-routes, authorized direct playback resolution, conservative identity
-matching, availability filtering, stable offer IDs and bounded fallback.
-Provider-specific metadata stays server-side. No login-required cloud-drive
-results, no media relaying or bypass of third-party access controls.
-Android-only guarded JARs were registered but failed JVM initialization;
-they are not viable server sources without a supported authorized runtime.
-Do not modify unrelated services.
-
-## Phase 3: integration
-
-Contract fixtures -> client tests -> gateway tests -> end-to-end tests ->
-one ARM32 acceptance APK, isolated from original TVBox.
-No claims of on-device playback or stability before actual verification.
-No UI redesign without approval. No further upstream-only test packages.
+第一阶段以本地模拟 API 和合成媒体验收。当前生产服务仍需在第二阶段补齐详情、直播、授权解析及播放地址扩展字段，并验证 ID、时间轴、缓存和授权。旧生产直链缺少 `offer_id` 或 `format` 时由网关纠正。第三阶段使用已部署的统一网关联调，再到目标电视验证硬解、遥控器与长时间运行。

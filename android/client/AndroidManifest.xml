@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" package="com.github.tvbox.osc">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <uses-feature android:name="android.software.leanback" android:required="false"/>
-  <application android:name="androidx.multidex.MultiDexApplication" android:label="TVX"
-      android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="true"
-      android:allowBackup="false" tools:replace="android:allowBackup" android:hardwareAccelerated="true">
+  <application android:label="TVX"
+      android:theme="@style/TvxTheme" android:usesCleartextTraffic="true"
+      android:allowBackup="false" android:hardwareAccelerated="true">
     <activity android:name="com.huangenxu.tvx.MainActivity" android:exported="true"
         android:screenOrientation="landscape">
       <intent-filter>

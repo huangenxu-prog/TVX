@@ -1,0 +1,7 @@
+<resources>
+    <style name="TvxTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#B367FF</item>
+        <item name="android:windowBackground">#0B0615</item>
+        <item name="android:colorBackground">#120A20</item>
+    </style>
+</resources>

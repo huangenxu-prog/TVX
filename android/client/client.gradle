@@ -1,0 +1,30 @@
+plugins {
+    id 'com.android.application' version '7.2.2'
+}
+
+android {
+    namespace 'com.huangenxu.tvx'
+    compileSdk 33
+
+    defaultConfig {
+        applicationId 'com.huangenxu.tvx'
+        minSdk 23
+        targetSdk 28
+        versionCode 1
+        versionName '1.0'
+        ndk {
+            abiFilters 'armeabi-v7a'
+        }
+        def gateway = providers.gradleProperty('tvxGateway').orElse('').get()
+        buildConfigField 'String', 'DEFAULT_GATEWAY', groovy.json.JsonOutput.toJson(gateway)
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    implementation 'com.github.bumptech.glide:glide:4.16.0'
+}
