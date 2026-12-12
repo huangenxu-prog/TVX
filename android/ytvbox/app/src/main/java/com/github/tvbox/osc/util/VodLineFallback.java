@@ -22,8 +22,9 @@ public final class VodLineFallback {
             if (line == null || index < 0 || index >= line.size()) return false;
             int size = line.size();
             int group = size > 2500 ? 300 : size > 1500 ? 200 : size > 1000 ? 150 : size > 500 ? 100 : size > 300 ? 50 : size > 100 ? 30 : 20;
+            if (line.get(index) == null || line.get(index).url == null || line.get(index).url.trim().isEmpty()) return false;
             for (List<VodInfo.VodSeries> episodes : info.seriesMap.values())
-                for (VodInfo.VodSeries ep : episodes) ep.selected = false;
+                if (episodes != null) for (VodInfo.VodSeries ep : episodes) if (ep != null) ep.selected = false;
             if (info.seriesFlags != null)
                 for (VodInfo.VodSeriesFlag f : info.seriesFlags) f.selected = flag.equals(f.name);
             info.playFlag = flag;
@@ -43,7 +44,8 @@ public final class VodLineFallback {
                 for (VodInfo.VodSeries ep : entry.getValue()) labels.add(ep == null ? null : ep.name);
             lines.put(entry.getKey(), labels);
         }
-        LineFallback.Target target = selector.next(info.sourceKey, info.id, info.playFlag, info.getplayIndex(), lines);
+        SiteMatch.Work work = new SiteMatch.Work(info.name,info.year,info.type,info.actor,info.director,info.area,info.lang);
+        LineFallback.Target target = selector.next(info.sourceKey, info.id, info.playFlag, info.getplayIndex(), lines, work);
         return target == null ? null : new Selection(info, target);
     }
 }
