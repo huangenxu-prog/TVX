@@ -203,3 +203,13 @@ class PhaseTwo(unittest.TestCase):
         self.assertEqual(len(offers), 4)
         self.assertEqual(offers[0]["headers"], {"User-Agent": "TVX"})
         self.assertEqual([o["priority"] for o in offers], [0, 1, 2, 3])
+
+    def test_reject_high_frame_rate(self):
+        output = b"#dimensions 0: 640x360\n#tb 0: 1/60\n#tb 1: 1/44100\n"
+        output += b"0,0,0,1,1,0\n" * 60 + b"1,0,0,22050,1,0\n" * 2
+        with patch.object(verify.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = output
+            run.return_value.stderr = b"(h264 (native)) (aac (native))"
+            with self.assertRaisesRegex(ValueError, "frame rate"):
+                verify.decode(dict(headers={}, url="https://example.org/h.mp4"), 1)

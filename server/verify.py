@@ -93,6 +93,8 @@ def decode(doc, seconds=10, seek=0, realtime=False):
             frames[index] += 1
     if any(frames[i] < 2 or ticks[i] * bases[i] < seconds - 0.5 for i in range(2)):
         raise ValueError("short stream")
+    if frames[0] > seconds * 30 + 1:
+        raise ValueError("frame rate")
     return frames
 
 
@@ -200,6 +202,7 @@ def run(approved=None):
                     "range",
                     "codec",
                     "resolution",
+                    "frame rate",
                     "short stream",
                     "timeline mismatch",
                     "decode",
