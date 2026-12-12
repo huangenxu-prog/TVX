@@ -1,0 +1,45 @@
+name: Y-TVBOX pilot source preparation
+on:
+  push:
+    branches: [rebuild/ytvbox-preview1]
+    paths:
+      - '.github/workflows/ytvbox-pilot-source.yml'
+      - 'prototype/ytvbox-pilot/**'
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and test isolated pilot
+        run: |
+          cd prototype/ytvbox-pilot
+          javac --release 8 FallbackPilot.java
+          java FallbackPilot
+      - name: Check out pinned upstream without running its code
+        uses: actions/checkout@v4
+        with:
+          repository: lunatickochiya/Y-TVBOX
+          ref: 6863564c47aff638949363fbac37c61bcfbf4e54
+          path: upstream-ytvbox
+          persist-credentials: false
+      - name: Verify source and package snapshot
+        run: |
+          set -eu
+          cd upstream-ytvbox
+          test "$(git rev-parse HEAD)" = 6863564c47aff638949363fbac37c61bcfbf4e54
+          test -f LICENSE
+          test -f app/build.gradle
+          test -f app/src/main/java/com/github/tvbox/osc/ui/activity/DetailActivity.java
+          git archive --format=tar.gz --prefix=Y-TVBOX/ --output="$RUNNER_TEMP/ytvbox-source.tar.gz" HEAD -- . ':!signing'
+          sha256sum "$RUNNER_TEMP/ytvbox-source.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytvbox-pinned-source
+          path: ${{ runner.temp }}/ytvbox-source.tar.gz
+          if-no-files-found: error
+          retention-days: 7
