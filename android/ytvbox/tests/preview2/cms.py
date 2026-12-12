@@ -58,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def sources(self, repository, site):
         if repository == "secondary":
-            return {name: ("fixture.mp4",) for name in ("warehouse", "resume", "cancel", "aggregate")}
+            return {name: ("fixture.mp4",) for name in ("warehouse", "resume", "cancel", "aggregate", "discover")}
         if site == "local":
             return {"site": ("fixture.mp4",), "aggregate": ("fixture.mp4",),
                     "warehouse": ("missing-site.mp4",)}

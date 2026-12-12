@@ -441,13 +441,36 @@ public class SourceViewModel extends ViewModel {
     /** Use the existing recommendation parser, on a separate bounded queue. */
     public void getDiscoveryRecommendations(SourceBean site, HomeRecCallback callback) {
         long generation = sortGeneration.current();
-        if (site == null || site.getType() != 3 || !isCurrentSort(generation)) {
+        if (site == null || !isCurrentSort(generation)) {
             callback.done(null);
             return;
         }
-        getHomeRecList(generation, site, null, videos -> {
-            if (isCurrentSort(generation)) callback.done(videos);
-        }, discoveryPool);
+        int type = site.getType();
+        if (type == 3) {
+            getHomeRecList(generation, site, null, videos -> {
+                if (isCurrentSort(generation)) callback.done(videos);
+            }, discoveryPool);
+        } else if (type == 0 || type == 1) {
+            OkGo.<String>get(site.getApi())
+                    .params("ac", type == 0 ? "videolist" : "detail")
+                    .params("pg", "1")
+                    .execute(new AbsCallback<String>() {
+                        @Override public String convertResponse(okhttp3.Response response) throws Throwable {
+                            return response.body() == null ? "" : response.body().string();
+                        }
+                        @Override public void onSuccess(Response<String> response) {
+                            if (!isCurrentSort(generation)) return;
+                            AbsXml data = type == 0 ? xml(null, response.body(), site.getKey())
+                                    : json(null, response.body(), site.getKey());
+                            callback.done(data == null || data.movie == null ? null : data.movie.videoList);
+                        }
+                        @Override public void onError(Response<String> response) {
+                            if (isCurrentSort(generation)) callback.done(null);
+                        }
+                    });
+        } else {
+            callback.done(null);
+        }
     }
 
     public interface HomeRecCallback {

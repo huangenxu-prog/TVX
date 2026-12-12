@@ -290,6 +290,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
                 String json = Hawk.get("home_hot", "");
                 if (!json.isEmpty()) {
                     adapter.setNewData(loadHots(json));
+                    loadDiscovery(adapter);
                     return;
                 }
             }
@@ -304,9 +305,15 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
                     mActivity.runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            if (!discoveryActive(adapter)) return;
                             adapter.setNewData(loadHots(netJson));
+                            loadDiscovery(adapter);
                         }
                     });
+                }
+
+                @Override public void onError(Response<String> response) {
+                    com.github.tvbox.osc.base.App.post(() -> loadDiscovery(adapter));
                 }
 
                 @Override
@@ -316,29 +323,41 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             });
         } catch (Throwable th) {
             th.printStackTrace();
+            loadDiscovery(adapter);
         }
     }
 
     /** Preserve the initial cards and focus; append small batches from other configured sites. */
-    private void loadDiscovery(HomeHotVodAdapter adapter) {
-        SourceBean primary = ApiConfig.get().getHomeSourceBean();
-        List<SourceBean> candidates = new ArrayList<>();
-        for (SourceBean site : ApiConfig.get().getSourceBeanList()) {
-            if (site != null && site.getType() == 3 && site.getHide() == 0
-                    && site.isSearchable() && site.isChangeable()
-                    && site.getKey() != null && !site.getKey().equals(primary.getKey())) {
-                candidates.add(site);
-            }
+    private boolean discoveryStarted;
+
+    private List<SourceBean> discoverySites(List<SourceBean> sites, String skip) {
+        List<SourceBean> result = new ArrayList<>();
+        for (SourceBean site : sites) {
+            if (site == null || site.getHide() != 0 || !site.isSearchable() || !site.isChangeable()
+                    || site.getKey() == null || site.getKey().equals(skip)) continue;
+            int type = site.getType();
+            if (type == 0 || type == 1 || type == 3) result.add(site);
         }
-        if (candidates.isEmpty()) return;
-        int offset = Calendar.getInstance().get(Calendar.DAY_OF_YEAR) % candidates.size();
-        java.util.Collections.rotate(candidates, -offset);
+        if (!result.isEmpty()) {
+            int offset = Calendar.getInstance().get(Calendar.DAY_OF_YEAR) % result.size();
+            java.util.Collections.rotate(result, -offset);
+        }
+        return result;
+    }
+
+    private void loadDiscovery(HomeHotVodAdapter adapter) {
+        if (discoveryStarted || !discoveryActive(adapter)) return;
+        discoveryStarted = true;
+        SourceBean primary = ApiConfig.get().getHomeSourceBean();
+        List<SourceBean> candidates = discoverySites(ApiConfig.get().getSourceBeanList(),
+                Hawk.get(HawkConfig.HOME_REC, 0) == 1 ? primary.getKey() : null);
         SourceViewModel vm = new ViewModelProvider(this).get(SourceViewModel.class);
         SearchGroups<Movie.Video> groups = new SearchGroups<>();
         for (Movie.Video card : adapter.getData()) {
             if (card != null) groups.add(discoveryEntry(card));
         }
-        appendDiscovery(adapter, vm, candidates, groups, 0);
+        appendDiscovery(adapter, vm, candidates, groups, 0, () ->
+                discoverRepository(adapter, vm, groups, new java.util.HashSet<>()));
     }
 
     private SearchGroups.Entry<Movie.Video> discoveryEntry(Movie.Video card) {
@@ -348,12 +367,32 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
 
     private boolean discoveryActive(HomeHotVodAdapter adapter) {
         return isAdded() && isViewCreated && getView() != null && adapter == homeHotVodAdapter
-                && Hawk.get(HawkConfig.HOME_REC, 0) == 1;
+                && Hawk.get(HawkConfig.HOME_REC, 0) != 2;
+    }
+
+    private void discoverRepository(HomeHotVodAdapter adapter, SourceViewModel vm,
+                                    SearchGroups<Movie.Video> groups, java.util.Set<String> visited) {
+        if (!discoveryActive(adapter) || visited.size() >= 4) return;
+        com.github.tvbox.osc.api.VodRepositories repositories = ApiConfig.get().repositories();
+        List<String> ids = repositories.ids();
+        if (!ids.isEmpty()) java.util.Collections.rotate(ids,
+                -(Calendar.getInstance().get(Calendar.DAY_OF_YEAR) % ids.size()));
+        for (String id : ids) {
+            if (!visited.add(id)) continue;
+            repositories.load(id, sites -> {
+                if (!discoveryActive(adapter)) return;
+                List<SourceBean> candidates = discoverySites(sites, null);
+                if (candidates.isEmpty()) discoverRepository(adapter, vm, groups, visited);
+                else appendDiscovery(adapter, vm, candidates, groups, 0, () -> {});
+            });
+            return;
+        }
     }
 
     private void appendDiscovery(HomeHotVodAdapter adapter, SourceViewModel vm, List<SourceBean> sites,
-                                 SearchGroups<Movie.Video> groups, int index) {
-        if (!discoveryActive(adapter) || index >= Math.min(2, sites.size())) return;
+                                 SearchGroups<Movie.Video> groups, int index, Runnable done) {
+        if (!discoveryActive(adapter)) return;
+        if (index >= Math.min(2, sites.size())) { done.run(); return; }
         SourceBean site = sites.get(index);
         vm.getDiscoveryRecommendations(site, videos -> com.github.tvbox.osc.base.App.post(() -> {
             if (!discoveryActive(adapter) || ApiConfig.get().getSource(site.getKey()) != site) return;
@@ -367,7 +406,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
                 }
             }
             if (!added.isEmpty()) adapter.addData(added);
-            appendDiscovery(adapter, vm, sites, groups, index + 1);
+            appendDiscovery(adapter, vm, sites, groups, index + 1, done);
         }));
     }
 

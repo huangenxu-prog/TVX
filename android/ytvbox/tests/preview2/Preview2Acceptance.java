@@ -39,6 +39,20 @@ public final class Preview2Acceptance extends Instrumentation {
         try {
             loader = getTargetContext().getClassLoader();
             setup();
+            runCase("discovery", () -> {
+                Class<?> fragment = loader.loadClass(APP + "ui.fragment.UserFragment");
+                waitUntil(() -> main(() -> {
+                    Object adapter = fragment.getField("homeHotVodAdapter").get(null);
+                    if (adapter == null) return false;
+                    List<?> cards = (List<?>) adapter.getClass().getMethod("getData").invoke(adapter);
+                    for (Object card : cards) {
+                        String title = (String) card.getClass().getField("name").get(card);
+                        String key = (String) card.getClass().getField("sourceKey").get(card);
+                        if ("TVX Fixture discover".equals(title) && key != null && key.startsWith("tvx@")) return true;
+                    }
+                    return false;
+                }), 90000, "no cross-repository recommendation card");
+            });
             runCase("line", () -> {
                 Activity player = startPlayer("line", "missing.mp4", "fixture.mp4");
                 awaitPlaying(player, "same", "line2", 500);
@@ -109,6 +123,7 @@ public final class Preview2Acceptance extends Instrumentation {
             put.invoke(null, "api_url", base + directory);
             put.invoke(null, "video_purify", false);
             put.invoke(null, "fast_search_mode", false);
+            put.invoke(null, "home_rec", 1);
             put.invoke(null, "play_type", 2);
             return null;
         });
