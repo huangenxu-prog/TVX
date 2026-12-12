@@ -839,7 +839,7 @@ public class PlayActivity extends BaseActivity {
     }
 
     void startPlayUrl(String url, HashMap<String, String> headers) {
-        final String finalUrl = url;
+        final String finalUrl = url == null ? null : DefaultConfig.scopedVodProxy(url, sourceKey);
         final long attempt = playAttempt;
         runOnUiThread(new Runnable() {
             @Override
@@ -1112,6 +1112,7 @@ public class PlayActivity extends BaseActivity {
     }
 
     void initPlayerCfg() {
+        mController.setVodParseConfig(ApiConfig.get().forSource(sourceKey));
         try {
             mVodPlayerCfg = new JSONObject(mVodInfo.playerCfg);
         } catch (Throwable th) {
@@ -1422,7 +1423,7 @@ public class PlayActivity extends BaseActivity {
     };
 
     private boolean acceptsPlayback() {
-        return foreground && !playbackClosed && mVideoView != null && !(isFinishing());
+        return foreground && !playbackClosed && mVideoView != null && !isFinishing();
     }
 
     private void cancelPlayback() {
@@ -1847,7 +1848,7 @@ public class PlayActivity extends BaseActivity {
                         }
                         boolean parseWV = rs.optInt("parse", 0) == 1;
                         if (parseWV) {
-                            String wvUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
+                            String wvUrl = DefaultConfig.scopedVodProxy(rs.optString("url", ""), sourceKey);
                             loadUrl(wvUrl);
                         } else {
                             playUrl(rs.optString("url", ""), headers);
@@ -1894,7 +1895,7 @@ public class PlayActivity extends BaseActivity {
                                 @Override
                                 public void run() {
                                     if (request != parseAttempt) return;
-                                    String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
+                                    String mixParseUrl = DefaultConfig.scopedVodProxy(rs.optString("url", ""), sourceKey);
                                     stopParse();
                                     mHandler.removeMessages(100);
                                     mHandler.sendEmptyMessageDelayed(100, 20 * 1000);
@@ -1921,7 +1922,7 @@ public class PlayActivity extends BaseActivity {
                                 @Override
                                 public void run() {
                                     if (request != parseAttempt) return;
-                                    String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
+                                    String mixParseUrl = DefaultConfig.scopedVodProxy(rs.optString("url", ""), sourceKey);
                                     stopParse();
                                     setTip("正在嗅探播放地址", true, false);
                                     mHandler.removeMessages(100);

@@ -1102,6 +1102,7 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void initPlayerCfg() {
+        mController.setVodParseConfig(ApiConfig.get().forSource(sourceKey));
         try {
             mVodPlayerCfg = new JSONObject(mVodInfo.playerCfg);
         } catch (Throwable th) {
@@ -1309,7 +1310,7 @@ public class PlayFragment extends BaseLazyFragment {
     };
 
     private boolean acceptsPlayback() {
-        return foreground && !playbackClosed && mVideoView != null && !(!isAdded() || isHidden());
+        return foreground && !playbackClosed && mVideoView != null && isAdded() && !isHidden();
     }
 
     private void cancelPlayback() {
@@ -1719,7 +1720,7 @@ public class PlayFragment extends BaseLazyFragment {
                         }
                         boolean parseWV = rs.optInt("parse", 0) == 1;
                         if (parseWV) {
-                            String wvUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
+                            String wvUrl = DefaultConfig.scopedVodProxy(rs.optString("url", ""), sourceKey);
                             loadUrl(wvUrl);
                         } else {
                             playUrl(rs.optString("url", ""), headers);
@@ -1774,7 +1775,7 @@ public class PlayFragment extends BaseLazyFragment {
                                 @Override
                                 public void run() {
                                     if (request != parseAttempt) return;
-                                    String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
+                                    String mixParseUrl = DefaultConfig.scopedVodProxy(rs.optString("url", ""), sourceKey);
                                     stopParse();
                                     mHandler.removeMessages(100);
                                     mHandler.sendEmptyMessageDelayed(100, 20 * 1000);
@@ -1803,7 +1804,7 @@ public class PlayFragment extends BaseLazyFragment {
                                 @Override
                                 public void run() {
                                     if (request != parseAttempt) return;
-                                    String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
+                                    String mixParseUrl = DefaultConfig.scopedVodProxy(rs.optString("url", ""), sourceKey);
                                     stopParse();
                                     setTip("正在嗅探播放地址", true, false);
                                     mHandler.removeMessages(100);

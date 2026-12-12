@@ -4,7 +4,7 @@ on:
     branches: [rebuild/ytvbox-preview1]
     paths:
       - '.github/workflows/ytvbox-line-fallback.yml'
-      - 'android/ytvbox/app/src/main/java/com/github/tvbox/osc/**'
+      - 'android/ytvbox/app/src/main/java/**'
       - 'android/ytvbox/app/build.gradle'
       - 'android/ytvbox/app/src/main/res/values*/strings.xml'
       - 'prototype/ytvbox-pilot/**'
@@ -51,7 +51,16 @@ jobs:
         run: |
           set -euo pipefail
           sed -i 's#https://mirrors.cloud.tencent.com/gradle/#https://services.gradle.org/distributions/#' gradle/wrapper/gradle-wrapper.properties
-          bash gradlew --no-daemon :app:assembleArmeabiGenericNormalRegularDebug
+          if ! bash gradlew --no-daemon --console=plain --quiet :app:assembleArmeabiGenericNormalRegularDebug >"$RUNNER_TEMP/tvx-build.log" 2>&1; then
+            tail -120 "$RUNNER_TEMP/tvx-build.log" | cut -c1-1400 | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: TVX-build-diagnostics
+          path: ${{ runner.temp }}/tvx-build.log
+          if-no-files-found: ignore
       - name: Verify package identity, API compatibility, ABI and signature
         working-directory: android/ytvbox
         run: |

@@ -260,6 +260,14 @@ public class VodController extends BaseController {
 
     LinearLayout mDanmuSetting;
 
+    private ApiConfig vodParseConfig = ApiConfig.get();
+    private ParseAdapter vodParseAdapter;
+
+    public void setVodParseConfig(ApiConfig config) {
+        vodParseConfig = config;
+        if (vodParseAdapter != null) vodParseAdapter.setNewData(config.getParseBeanList());
+    }
+
     private boolean hasDanmu = false;
 
     //center LOCK button    
@@ -483,22 +491,23 @@ public class VodController extends BaseController {
         });
 
         mGridView.setLayoutManager(new V7LinearLayoutManager(getContext(), 0, false));
-        ParseAdapter parseAdapter = new ParseAdapter();
-        parseAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
+        vodParseAdapter = new ParseAdapter();
+        vodParseAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
             @Override
             public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
-                ParseBean parseBean = parseAdapter.getItem(position);
+                ParseBean parseBean = vodParseAdapter.getItem(position);
                 // 当前默认解析需要刷新
-                int currentDefault = parseAdapter.getData().indexOf(ApiConfig.get().getDefaultParse());
-                parseAdapter.notifyItemChanged(currentDefault);
-                ApiConfig.get().setDefaultParse(parseBean);
-                parseAdapter.notifyItemChanged(position);
+                int currentDefault = vodParseAdapter.getData().indexOf(vodParseConfig.getDefaultParse());
+                if (parseBean == null) return;
+                vodParseConfig.setDefaultParse(parseBean);
+                if (currentDefault >= 0) vodParseAdapter.notifyItemChanged(currentDefault);
+                vodParseAdapter.notifyItemChanged(position);
                 listener.changeParse(parseBean);
                 hideBottom();
             }
         });
-        mGridView.setAdapter(parseAdapter);
-        parseAdapter.setNewData(ApiConfig.get().getParseBeanList());
+        mGridView.setAdapter(vodParseAdapter);
+        vodParseAdapter.setNewData(vodParseConfig.getParseBeanList());
 
         mParseRoot.setVisibility(VISIBLE);
 

@@ -489,7 +489,8 @@ public class ApiConfig {
     private void parseJson(String apiUrl, JsonObject infoJson) {
         JsonObject video = infoJson.has("video") ? infoJson.getAsJsonObject("video") : infoJson;
         JsonArray sites = video.getAsJsonArray("sites");
-        if (sites == null || sites.size() == 0) throw new IllegalArgumentException("No sites in source configuration");
+        if (sites == null && !infoJson.has("lives")) throw new IllegalArgumentException("No sites or live channels in source configuration");
+        if (sites == null) sites = new JsonArray();
         jarCache = DefaultConfig.safeJsonString(infoJson, "jarCache", "true");
         spider = DefaultConfig.safeJsonString(infoJson, "spider", "");
         parseVodSites(sites);
@@ -991,7 +992,7 @@ public class ApiConfig {
         if (this.mDefaultParse != null)
             this.mDefaultParse.setDefault(false);
         this.mDefaultParse = parseBean;
-        Hawk.put(HawkConfig.DEFAULT_PARSE, parseBean.getName());
+        if (repositories != null) Hawk.put(HawkConfig.DEFAULT_PARSE, parseBean.getName());
         parseBean.setDefault(true);
     }
 

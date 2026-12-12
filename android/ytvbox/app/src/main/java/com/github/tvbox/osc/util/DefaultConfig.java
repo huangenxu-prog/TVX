@@ -265,6 +265,15 @@ public class DefaultConfig {
         return urlOri;
     }
 
+    public static String scopedVodProxy(String url, String siteKey) {
+        String local = checkReplaceProxy(url);
+        String gateway = ControlManager.get().getAddress(true) + "proxy";
+        if (siteKey == null || !siteKey.startsWith("tvx@") || !local.startsWith(gateway + "?")) return local;
+        android.net.Uri uri = android.net.Uri.parse(local);
+        if (uri.getQueryParameter("do") == null || uri.getQueryParameter("siteKey") != null) return local;
+        return uri.buildUpon().appendQueryParameter("siteKey", siteKey).build().toString();
+    }
+
     public static String[] StoragePermissionGroup() {
         return new String[] {
                 Permission.MANAGE_EXTERNAL_STORAGE                
