@@ -49,6 +49,12 @@ jobs:
               assert "assets/FFmpeg-LGPL-2.1.txt" in apk.namelist()
           PY
           "$TOOLS/apksigner" verify --min-sdk-version 23 "$APK"
+      - name: Publish installable ARM32 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TVX-arm32-APK
+          path: client-output/TVX-arm32-development.apk
+          if-no-files-found: error
   fixture-contract:
     runs-on: ubuntu-latest
     timeout-minutes: 10
