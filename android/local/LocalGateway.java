@@ -202,6 +202,16 @@ final class LocalGateway {
     private static JSONObject channels() throws Exception {
         if(!liveLoaded){
             await(cb->api.loadLiveConfig(true,cb));
+            // TVBoxOS returns a deferred loopback playlist descriptor for URL-based lives.
+            // Complete the same second stage as its LivePlayActivity, off the UI thread.
+            List<LiveChannelGroup> groups=api.getChannelGroupList();
+            if(groups.size()==1 && groups.get(0).getGroupName().startsWith("http://127.0.0.1:9978/")){
+                String url=groups.get(0).getGroupName();
+                try(okhttp3.Response response=com.lzy.okgo.OkGo.<String>get(url).execute()){
+                    if(!response.isSuccessful()||response.body()==null)throw new IOException("直播列表读取失败");
+                    api.loadLives(com.github.tvbox.osc.util.live.TxtSubscribe.parseToJsonArray(response.body().string()));
+                }
+            }
             live.clear();
             for(LiveChannelGroup group:api.getChannelGroupList()){
                 if(group.getGroupPassword()!=null&&!group.getGroupPassword().isEmpty())continue;
