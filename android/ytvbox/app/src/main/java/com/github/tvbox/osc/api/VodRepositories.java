@@ -36,6 +36,24 @@ public final class VodRepositories {
         }
     }
 
+    static List<String> readDirectory(String parent, JsonObject directory) {
+        JsonArray entries = new JsonArray();
+        if (directory.has("urls") && directory.get("urls").isJsonArray()) {
+            for (JsonElement item : directory.getAsJsonArray("urls")) entries.add(item);
+        }
+        if (directory.has("storeHouse") && directory.get("storeHouse").isJsonArray()) {
+            for (JsonElement item : directory.getAsJsonArray("storeHouse")) {
+                if (!item.isJsonObject()) continue;
+                JsonElement url = item.getAsJsonObject().get("sourceUrl");
+                if (url == null || !url.isJsonPrimitive() || !url.getAsJsonPrimitive().isString()) continue;
+                JsonObject normalized = new JsonObject();
+                normalized.add("url", url);
+                entries.add(normalized);
+            }
+        }
+        return readUrls(parent, entries);
+    }
+
     static List<String> readUrls(String parent, JsonArray urls) {
         List<String> result = new ArrayList<>();
         if (urls == null) return result;

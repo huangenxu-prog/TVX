@@ -12,6 +12,10 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseLazyFragment;
 import com.github.tvbox.osc.bean.Movie;
+import com.github.tvbox.osc.bean.SourceBean;
+import com.github.tvbox.osc.util.SearchGroups;
+import com.github.tvbox.osc.viewmodel.SourceViewModel;
+import androidx.lifecycle.ViewModelProvider;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.cache.RoomDataManger;
 import com.github.tvbox.osc.event.ServerEvent;
@@ -268,8 +272,9 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     private void initHomeHotVod(HomeHotVodAdapter adapter) {
         if (Hawk.get(HawkConfig.HOME_REC, 0) == 1) {
             if (homeSourceRec != null) {
-                adapter.setNewData(homeSourceRec);
+                adapter.setNewData(new ArrayList<>(homeSourceRec));
             }
+            loadDiscovery(adapter);
             return;
         } else if (Hawk.get(HawkConfig.HOME_REC, 0) == 2) {
             return;
@@ -312,6 +317,58 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         } catch (Throwable th) {
             th.printStackTrace();
         }
+    }
+
+    /** Preserve the initial cards and focus; append small batches from other configured sites. */
+    private void loadDiscovery(HomeHotVodAdapter adapter) {
+        SourceBean primary = ApiConfig.get().getHomeSourceBean();
+        List<SourceBean> candidates = new ArrayList<>();
+        for (SourceBean site : ApiConfig.get().getSourceBeanList()) {
+            if (site != null && site.getType() == 3 && site.getHide() == 0
+                    && site.isSearchable() && site.isChangeable()
+                    && site.getKey() != null && !site.getKey().equals(primary.getKey())) {
+                candidates.add(site);
+            }
+        }
+        if (candidates.isEmpty()) return;
+        int offset = Calendar.getInstance().get(Calendar.DAY_OF_YEAR) % candidates.size();
+        java.util.Collections.rotate(candidates, -offset);
+        SourceViewModel vm = new ViewModelProvider(this).get(SourceViewModel.class);
+        SearchGroups<Movie.Video> groups = new SearchGroups<>();
+        for (Movie.Video card : adapter.getData()) {
+            if (card != null) groups.add(discoveryEntry(card));
+        }
+        appendDiscovery(adapter, vm, candidates, groups, 0);
+    }
+
+    private SearchGroups.Entry<Movie.Video> discoveryEntry(Movie.Video card) {
+        return new SearchGroups.Entry<>(card, card.sourceKey, card.id, card.name, card.year,
+                card.type, card.actor, card.director, card.area, card.lang);
+    }
+
+    private boolean discoveryActive(HomeHotVodAdapter adapter) {
+        return isAdded() && isViewCreated && getView() != null && adapter == homeHotVodAdapter
+                && Hawk.get(HawkConfig.HOME_REC, 0) == 1;
+    }
+
+    private void appendDiscovery(HomeHotVodAdapter adapter, SourceViewModel vm, List<SourceBean> sites,
+                                 SearchGroups<Movie.Video> groups, int index) {
+        if (!discoveryActive(adapter) || index >= Math.min(2, sites.size())) return;
+        SourceBean site = sites.get(index);
+        vm.getDiscoveryRecommendations(site, videos -> com.github.tvbox.osc.base.App.post(() -> {
+            if (!discoveryActive(adapter) || ApiConfig.get().getSource(site.getKey()) != site) return;
+            List<Movie.Video> added = new ArrayList<>();
+            if (videos != null) {
+                for (Movie.Video card : videos) {
+                    if (card == null || card.id == null || card.id.isEmpty() || card.name == null
+                            || card.name.trim().isEmpty() || !site.getKey().equals(card.sourceKey)) continue;
+                    if (groups.add(discoveryEntry(card))) added.add(card);
+                    if (added.size() >= 12) break;
+                }
+            }
+            if (!added.isEmpty()) adapter.addData(added);
+            appendDiscovery(adapter, vm, sites, groups, index + 1);
+        }));
     }
 
     private ArrayList<Movie.Video> loadHots(String json) {

@@ -436,12 +436,31 @@ public class SourceViewModel extends ViewModel {
         }
     }
 
-    interface HomeRecCallback {
+    private static final ExecutorService discoveryPool = Executors.newSingleThreadExecutor();
+
+    /** Use the existing recommendation parser, on a separate bounded queue. */
+    public void getDiscoveryRecommendations(SourceBean site, HomeRecCallback callback) {
+        long generation = sortGeneration.current();
+        if (site == null || site.getType() != 3 || !isCurrentSort(generation)) {
+            callback.done(null);
+            return;
+        }
+        getHomeRecList(generation, site, null, videos -> {
+            if (isCurrentSort(generation)) callback.done(videos);
+        }, discoveryPool);
+    }
+
+    public interface HomeRecCallback {
         void done(List<Movie.Video> videos);
     }
 
     //    homeVideoContent
     void getHomeRecList(long generation, SourceBean sourceBean, ArrayList<String> ids, HomeRecCallback callback) {
+        getHomeRecList(generation, sourceBean, ids, callback, spThreadPool);
+    }
+
+    private void getHomeRecList(long generation, SourceBean sourceBean, ArrayList<String> ids,
+                                HomeRecCallback callback, ExecutorService recommendationPool) {
         if (!isCurrentSort(generation)) return;
         int type = sourceBean.getType();
         if (type == 3) {
@@ -483,7 +502,7 @@ public class SourceViewModel extends ViewModel {
                     }
                 }
             };
-            spThreadPool.execute(waitResponse);
+            recommendationPool.execute(waitResponse);
         } else if (type == 0 || type == 1) {
             OkGo.<String>get(sourceBean.getApi())
                     .tag(detailTag)

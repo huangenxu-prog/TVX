@@ -302,12 +302,13 @@ public class ApiConfig {
                               LoadConfigCallback callback, int directoryDepth, boolean resetRepositories) {
         JsonObject config = new Gson().fromJson(json, JsonObject.class);
         if (config == null) throw new IllegalArgumentException("Empty source configuration");
-        if (!config.has("sites") && !config.has("video") && config.has("urls")) {
+        if (!config.has("sites") && !config.has("video")
+                && (config.has("urls") || config.has("storeHouse"))) {
             if (directoryDepth != 0 || repositories == null) {
                 callback.error("备用仓库必须是单仓配置");
                 return;
             }
-            List<String> urls = VodRepositories.readUrls(apiUrl, config.getAsJsonArray("urls"));
+            List<String> urls = VodRepositories.readDirectory(apiUrl, config);
             loadPrimary(request, urls, 0, useCache, callback);
             return;
         }
