@@ -1,7 +1,6 @@
 package com.huangenxu.tvx;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -194,7 +193,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
                         scheduleSave(g,p);
                     }
                     cancelDeadline();
-                    if(!paused)status.setVisibility(View.GONE);
+                    if(!paused){if(live)showBriefly(title);else status.setVisibility(View.GONE); }
                 }else if(what==IMediaPlayer.MEDIA_INFO_BUFFERING_START&&!paused){
                     show("正在缓冲…");armDeadline(g,p);
                 }else if(what==IMediaPlayer.MEDIA_INFO_BUFFERING_END&&rendered&&!paused){
@@ -311,19 +310,12 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         if(channel==null)return;
         channelIndex=next;id=channel.optString("id");title=channel.optString("name");restart();
     }
-    private void channelMenu(){
-        String[] names=new String[channels.length()];
-        for(int i=0;i<names.length;i++)names[i]=channels.optJSONObject(i).optString("name");
-        new AlertDialog.Builder(this).setTitle("直播频道")
-            .setSingleChoiceItems(names,channelIndex,(dialog,n)->{dialog.dismiss();switchChannel(n);})
-            .setNegativeButton("返回",null).show();
-    }
 
     @Override public boolean onKeyDown(int code,KeyEvent event){
         if(code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE){
             if(event.getRepeatCount()>0)return true;
             if(terminal){restart();return true;}
-            if(live){channelMenu();return true;}
+            if(live)return true;
             if(ready&&rendered&&player!=null){
                 paused=!paused;
                 if(paused){player.pause();save();cancelDeadline();show("已暂停");}
