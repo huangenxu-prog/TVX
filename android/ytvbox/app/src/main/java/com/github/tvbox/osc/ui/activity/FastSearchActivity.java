@@ -13,7 +13,6 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.chad.library.adapter.base.BaseQuickAdapter;
-import com.github.catvod.crawler.JsLoader;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
@@ -28,6 +27,8 @@ import com.github.tvbox.osc.ui.adapter.SearchWordAdapter;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
+import com.github.tvbox.osc.util.SearchGroups;
+import com.github.tvbox.osc.util.VodSearchSession;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -48,9 +49,6 @@ import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * @author pj567
@@ -65,6 +63,8 @@ public class FastSearchActivity extends BaseActivity {
     private TvRecyclerView mGridViewWord;
     private TvRecyclerView mGridViewWordFenci;
     SourceViewModel sourceViewModel;
+    private VodSearchSession searchSession;
+    private final SearchGroups<Movie.Video> searchGroups = new SearchGroups<>();
 
     private SearchWordAdapter searchWordAdapter;
     private FastSearchAdapter searchAdapter;
@@ -110,22 +110,6 @@ public class FastSearchActivity extends BaseActivity {
         initView();
         initViewModel();
         initData();
-    }
-
-    private List<Runnable> pauseRunnable = null;
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (pauseRunnable != null && pauseRunnable.size() > 0) {
-            searchExecutorService = Executors.newFixedThreadPool(5);
-            allRunCount.set(pauseRunnable.size());
-            for (Runnable runnable : pauseRunnable) {
-                searchExecutorService.execute(runnable);
-            }
-            pauseRunnable.clear();
-            pauseRunnable = null;
-        }
     }
 
     private void initView() {
@@ -202,21 +186,7 @@ public class FastSearchActivity extends BaseActivity {
             public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
                 FastClickCheckUtil.check(view);
                 Movie.Video video = searchAdapter.getData().get(position);
-                if (video != null) {
-                    try {
-                        if (searchExecutorService != null) {
-                            pauseRunnable = searchExecutorService.shutdownNow();
-                            searchExecutorService = null;
-                            JsLoader.stopAll();
-                        }
-                    } catch (Throwable th) {
-                        th.printStackTrace();
-                    }
-                    Bundle bundle = new Bundle();
-                    bundle.putString("id", video.id);
-                    bundle.putString("sourceKey", video.sourceKey);
-                    jumpActivity(DetailActivity.class, bundle);
-                }
+                if (video != null) openResult(video);
             }
         });
 
@@ -228,21 +198,7 @@ public class FastSearchActivity extends BaseActivity {
             public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
                 FastClickCheckUtil.check(view);
                 Movie.Video video = searchAdapterFilter.getData().get(position);
-                if (video != null) {
-                    try {
-                        if (searchExecutorService != null) {
-                            pauseRunnable = searchExecutorService.shutdownNow();
-                            searchExecutorService = null;
-                            JsLoader.stopAll();
-                        }
-                    } catch (Throwable th) {
-                        th.printStackTrace();
-                    }
-                    Bundle bundle = new Bundle();
-                    bundle.putString("id", video.id);
-                    bundle.putString("sourceKey", video.sourceKey);
-                    jumpActivity(DetailActivity.class, bundle);
-                }
+                if (video != null) openResult(video);
             }
         });
 
@@ -263,18 +219,35 @@ public class FastSearchActivity extends BaseActivity {
         searchWordAdapter.setNewData(new ArrayList<>());
     }
 
+    private void openResult(Movie.Video video) {
+        Bundle bundle = new Bundle();
+        bundle.putString("id", video.id);
+        bundle.putString("sourceKey", video.sourceKey);
+        ArrayList<Movie.Video> alternatives = new ArrayList<>();
+        for (Movie.Video candidate : searchGroups.alternatives(video, 32)) {
+            Movie.Video ref = new Movie.Video();
+            ref.id = candidate.id;
+            ref.sourceKey = candidate.sourceKey;
+            ref.name = candidate.name;
+            alternatives.add(ref);
+        }
+        bundle.putSerializable("tvxSearchAlternatives", alternatives);
+        jumpActivity(DetailActivity.class, bundle);
+    }
+
     private void initViewModel() {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
+        searchSession = new VodSearchSession(sourceViewModel);
     }
 
     private void filterResult(String spName) {
-        if (spName == getString(R.string.fs_show_all)) {
+        if (getString(R.string.fs_show_all).equals(spName)) {
             mGridView.setVisibility(View.VISIBLE);
             mGridViewFilter.setVisibility(View.GONE);
             return;
         }
         String key = spNames.get(spName);
-        if (key.isEmpty()) return;
+        if (key == null || key.isEmpty()) return;
 
         if (searchFilterKey == key) return;
         searchFilterKey = key;
@@ -350,18 +323,7 @@ public class FastSearchActivity extends BaseActivity {
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void refresh(RefreshEvent event) {
-        if (mSearchTitle != null) {
-//            mSearchTitle.setText(String.format(getString(R.string.fs_results) + " : %d/%d", finishedCount, spNames.size()));
-            finishedCount = searchAdapter.getData().size();
-            mSearchTitle.setText(String.format(getString(R.string.fs_results) + " : %d", finishedCount));
-        }
-        if (event.type == RefreshEvent.TYPE_SEARCH_RESULT) {
-            try {
-                searchData(event.obj == null ? null : (AbsXml) event.obj);
-            } catch (Exception e) {
-                searchData(null);
-            }
-        } else if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_WORD) {
+        if (event.type == RefreshEvent.TYPE_QUICK_SEARCH_WORD) {
             if (event.obj != null) {
                 List<String> data = (List<String>) event.obj;
                 searchWordAdapter.setNewData(data);
@@ -381,6 +343,7 @@ public class FastSearchActivity extends BaseActivity {
 
         spListAdapter.reset();
         resultVods.clear();
+        searchGroups.clear();
         searchFilterKey = "";
         isFilterMode = false;
         spNames.clear();
@@ -389,138 +352,79 @@ public class FastSearchActivity extends BaseActivity {
         searchResult();
     }
 
-    private ExecutorService searchExecutorService = null;
-    private final AtomicInteger allRunCount = new AtomicInteger(0);
-
     private void searchResult() {
-        try {
-            if (searchExecutorService != null) {
-                searchExecutorService.shutdownNow();
-                searchExecutorService = null;
-                JsLoader.stopAll();
-            }
-        } catch (Throwable th) {
-            th.printStackTrace();
-        } finally {
-            searchAdapter.setNewData(new ArrayList<>());
-            searchAdapterFilter.setNewData(new ArrayList<>());
-            allRunCount.set(0);
-        }
-        searchExecutorService = Executors.newFixedThreadPool(5);
-        List<SourceBean> searchRequestList = new ArrayList<>();
-        searchRequestList.addAll(ApiConfig.get().getSourceBeanList());
+        List<SourceBean> sites = ApiConfig.get().getSourceBeanList();
         SourceBean home = ApiConfig.get().getHomeSourceBean();
-        searchRequestList.remove(home);
-        searchRequestList.add(0, home);
+        sites.remove(home);
+        sites.add(0, home);
+        if (mCheckSources != null) sites = checkedSites(sites);
 
-        ArrayList<String> siteKey = new ArrayList<>();
-        ArrayList<String> hots = new ArrayList<>();
-
-        spListAdapter.setNewData(hots);
+        spListAdapter.setNewData(new ArrayList<>());
         spListAdapter.addData(getString(R.string.fs_show_all));
-        for (SourceBean bean : searchRequestList) {
-            if (!bean.isSearchable()) {
-                continue;
+        searchSession.start(searchTitle, sites, true, new VodSearchSession.Listener() {
+            @Override public void site(SourceBean site) {
+                String name = site.getName();
+                String label = name;
+                for (int i = 2; spNames.containsKey(label); i++) label = name + " (" + i + ")";
+                spNames.put(label, site.getKey());
             }
-            if (mCheckSources != null && !mCheckSources.containsKey(bean.getKey())) {
-                continue;
+
+            @Override public void result(AbsXml data) { searchData(data); }
+            @Override public void complete() {
+                if (searchAdapter.getData().isEmpty()) showEmpty();
             }
-            siteKey.add(bean.getKey());
-            this.spNames.put(bean.getName(), bean.getKey());
-            allRunCount.incrementAndGet();
-        }
+        });
+    }
 
-        for (String key : siteKey) {
-            searchExecutorService.execute(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        sourceViewModel.getSearch(key, searchTitle);
-                    } catch (Exception e) {
+    private List<SourceBean> checkedSites(List<SourceBean> sites) {
+        List<SourceBean> checked = new ArrayList<>();
+        for (SourceBean site : sites) if (mCheckSources.containsKey(site.getKey())) checked.add(site);
+        return checked;
+    }
 
-                    }
-                }
-            });
+    private void addSourceFilter(String key) {
+        for (java.util.Map.Entry<String, String> source : spNames.entrySet()) {
+            if (key.equals(source.getValue()) && !spListAdapter.getData().contains(source.getKey())) {
+                spListAdapter.addData(source.getKey());
+            }
         }
     }
 
-    // 向过滤栏添加有结果的spname
-    private String addWordAdapterIfNeed(String key) {
-        try {
-            String name = "";
-            for (String n : spNames.keySet()) {
-                if (spNames.get(n) == key) {
-                    name = n;
-                }
+    private void searchData(AbsXml data) {
+        if (data == null || data.movie == null || data.movie.videoList == null) return;
+        List<Movie.Video> visible = new ArrayList<>();
+        for (Movie.Video video : data.movie.videoList) {
+            if (video == null || video.sourceKey == null) continue;
+            if (searchGroups.add(new SearchGroups.Entry<>(video, video.sourceKey, video.id, video.name,
+                    video.year, video.type, video.actor, video.director, video.area, video.lang))) {
+                visible.add(video);
             }
-            if (name == "") return key;
-
-            List<String> names = spListAdapter.getData();
-            for (int i = 0; i < names.size(); ++i) {
-                if (name == names.get(i)) {
-                    return key;
-                }
+            ArrayList<Movie.Video> sourceResults = resultVods.get(video.sourceKey);
+            if (sourceResults == null) {
+                sourceResults = new ArrayList<>();
+                resultVods.put(video.sourceKey, sourceResults);
+                addSourceFilter(video.sourceKey);
             }
-
-            spListAdapter.addData(name);
-            return key;
-        } catch (Exception e) {
-            return key;
+            sourceResults.add(video);
         }
-    }
-
-    private void searchData(AbsXml absXml) {
-        String lastSourceKey = "";
-
-        if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
-            List<Movie.Video> data = new ArrayList<>();
-            for (Movie.Video video : absXml.movie.videoList) {
-                data.add(video);
-                if (!resultVods.containsKey(video.sourceKey)) {
-                    resultVods.put(video.sourceKey, new ArrayList<Movie.Video>());
-                }
-                resultVods.get(video.sourceKey).add(video);
-                if (video.sourceKey != lastSourceKey) {
-                    lastSourceKey = this.addWordAdapterIfNeed(video.sourceKey);
-                }
-            }
-
-            if (searchAdapter.getData().size() > 0) {
-                searchAdapter.addData(data);
-            } else {
-                showSuccess();
-                if (!isFilterMode)
-                    mGridView.setVisibility(View.VISIBLE);
-                searchAdapter.setNewData(data);
-            }
-        }
-
-        int count = allRunCount.decrementAndGet();
-        if (count <= 0) {
-            if (searchAdapter.getData().size() <= 0) {
-                showEmpty();
-            }
-            cancel();
-        }
+        if (visible.isEmpty()) return;
+        if (searchAdapter.getData().isEmpty()) {
+            showSuccess();
+            if (!isFilterMode) mGridView.setVisibility(View.VISIBLE);
+            searchAdapter.setNewData(visible);
+        } else searchAdapter.addData(visible);
+        finishedCount = searchAdapter.getData().size();
+        mSearchTitle.setText(String.format(getString(R.string.fs_results) + " : %d", finishedCount));
     }
 
     private void cancel() {
-        OkGo.getInstance().cancelTag("search");
+        if (searchSession != null) searchSession.cancel();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
         cancel();
-        try {
-            if (searchExecutorService != null) {
-                searchExecutorService.shutdownNow();
-                searchExecutorService = null;
-                JsLoader.stopAll();
-            }
-        } catch (Throwable th) {
-            th.printStackTrace();
-        }
         EventBus.getDefault().unregister(this);
     }
 }

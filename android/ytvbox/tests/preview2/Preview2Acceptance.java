@@ -1,0 +1,260 @@
+package tvx.acceptance;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.KeyEvent;
+import java.io.Serializable;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public final class Preview2Acceptance extends Instrumentation {
+    private static final String APP = "com.github.tvbox.osc.";
+    private final Bundle report = new Bundle();
+    private ClassLoader loader;
+    private String base;
+    private String directory;
+    private String only;
+    private Activity active;
+
+    @Override public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        base = arguments == null ? null : arguments.getString("base");
+        if (base == null) base = "http://10.0.2.2:8877";
+        directory = arguments == null ? null : arguments.getString("directory");
+        if (directory == null) directory = "/directory";
+        only = arguments == null ? null : arguments.getString("only");
+        start();
+    }
+
+    @Override public void onStart() {
+        try {
+            loader = getTargetContext().getClassLoader();
+            setup();
+            runCase("line", () -> {
+                Activity player = startPlayer("line", "missing.mp4", "fixture.mp4");
+                awaitPlaying(player, "same", "line2", 500);
+                close(player);
+            });
+            runCase("site", () -> {
+                Activity player = startPlayer("site", "missing.mp4");
+                awaitPlaying(player, "local", "line1", 500);
+                close(player);
+            });
+            runCase("repository", () -> {
+                Activity player = startPlayer("warehouse", "missing.mp4", "missing2.mp4");
+                awaitPlaying(player, ":same", "line1", 500);
+                close(player);
+            });
+            runCase("timeout", () -> {
+                Activity player = startPlayer("timeout", "timeout.mp4", "fixture.mp4");
+                awaitPlaying(player, "same", "line2", 500);
+                close(player);
+            });
+            runCase("resume_and_pause", () -> {
+                Activity player = startPlayer("resume", "fixture.mp4");
+                awaitPlaying(player, "same", "line1", 3500);
+                long previous = main(() -> position(player));
+                main(() -> { video(player).getClass().getMethod("pause").invoke(video(player)); return null; });
+                SystemClock.sleep(2500);
+                check("same".equals(main(() -> source(player))), "pause changed source");
+                main(() -> {
+                    Object video = video(player);
+                    video.getClass().getMethod("resume").invoke(video);
+                    return null;
+                });
+                main(() -> {
+                    Object video = video(player);
+                    video.getClass().getMethod("onError", int.class, String.class).invoke(video, 1, "fixture failure");
+                    return null;
+                });
+                // Make a second engine error after the normal same-line retry recovers.
+                awaitPlaying(player, "same", "line1", previous - 1000);
+                main(() -> {
+                    Object video = video(player);
+                    video.getClass().getMethod("onError", int.class, String.class).invoke(video, 1, "fixture failure");
+                    return null;
+                });
+                awaitPlaying(player, ":same", "line1", previous - 1000);
+                close(player);
+            });
+            runCase("exit", () -> {
+                Activity player = startPlayer("cancel", "timeout.mp4");
+                close(player);
+                SystemClock.sleep(3000);
+                check(!main(() -> source(player)).startsWith("tvx@"), "player changed source after exit");
+            });
+            runCase("search", () -> search("SearchActivity"));
+            runCase("fast_search", () -> search("FastSearchActivity"));
+            boolean passed = !report.containsKey("failed");
+            finish(passed ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report);
+        } catch (Throwable error) {
+            record("setup", error);
+            finish(Activity.RESULT_CANCELED, report);
+        }
+    }
+
+    private void setup() throws Exception {
+        Class<?> hawk = loader.loadClass("com.orhanobut.hawk.Hawk");
+        Method put = hawk.getMethod("put", String.class, Object.class);
+        main(() -> {
+            put.invoke(null, "api_url", base + directory);
+            put.invoke(null, "video_purify", false);
+            put.invoke(null, "fast_search_mode", false);
+            put.invoke(null, "play_type", 2);
+            return null;
+        });
+        startActivitySync(intent("HomeActivity"));
+        Class<?> config = loader.loadClass(APP + "api.ApiConfig");
+        Object instance = config.getMethod("get").invoke(null);
+        waitUntil(() -> main(() -> config.getMethod("getSource", String.class).invoke(instance, "same") != null),
+                90000, "directory did not load the primary source");
+        report.putString("setup", "PASS api=" + android.os.Build.VERSION.SDK_INT
+                + " abi=" + android.os.Build.CPU_ABI);
+    }
+
+    private void search(String screen) throws Exception {
+        Intent intent = intent(screen).putExtra("title", "TVX Fixture aggregate");
+        Activity search = startActivitySync(intent);
+        active = search;
+        waitUntil(() -> main(() -> {
+            Object session = read(search, "searchSession");
+            return !(Boolean) session.getClass().getMethod("isSearching").invoke(session);
+        }), 75000, "search did not finish");
+        main(() -> {
+            Object adapter = read(search, "searchAdapter");
+            List<?> cards = (List<?>) adapter.getClass().getMethod("getData").invoke(adapter);
+            check(cards.size() == 2, "expected two editions distinguished by year, got " + cards.size());
+            Object groups = read(search, "searchGroups");
+            int alternatives = 0;
+            for (Object item : cards) {
+                List<?> others = (List<?>) groups.getClass().getMethod("alternatives", Object.class, int.class).invoke(groups, item, 32);
+                alternatives += others.size();
+            }
+            check(alternatives == 2, "expected two retained sources, got " + alternatives);
+            return null;
+        });
+        close(search);
+    }
+
+    private Activity startPlayer(String title, String... media) throws Exception {
+        JSONObject vod = new JSONObject();
+        vod.put("id", title);
+        vod.put("name", "TVX Fixture " + title);
+        vod.put("type", "电视剧");
+        vod.put("year", 2026);
+        vod.put("actor", "Fixture Cast");
+        vod.put("director", "Fixture Director");
+        vod.put("area", "测试");
+        vod.put("lang", "测试");
+        vod.put("sourceKey", "same");
+        vod.put("playFlag", "line1");
+        vod.put("playGroupCount", 20);
+        JSONObject series = new JSONObject();
+        JSONArray flags = new JSONArray();
+        for (int i = 0; i < media.length; i++) {
+            String flag = "line" + (i + 1);
+            flags.put(new JSONObject().put("name", flag));
+            series.put(flag, new JSONArray().put(new JSONObject().put("name", "第1集").put("url", base + "/" + media[i])));
+        }
+        vod.put("seriesFlags", flags);
+        vod.put("seriesMap", series);
+        Class<?> info = loader.loadClass(APP + "bean.VodInfo");
+        Class<?> gson = loader.loadClass("com.google.gson.Gson");
+        Serializable input = (Serializable) gson.getMethod("fromJson", String.class, Class.class)
+                .invoke(gson.newInstance(), vod.toString(), info);
+        Intent launch = intent("PlayActivity").putExtra("sourceKey", "same").putExtra("VodInfo", input);
+        active = startActivitySync(launch);
+        return active;
+    }
+
+    private Intent intent(String activity) {
+        return new Intent().setClassName(getTargetContext(), APP + "ui.activity." + activity)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
+    private void awaitPlaying(Activity player, String site, String flag, long minimum) throws Exception {
+        waitUntil(() -> main(() -> {
+            String source = source(player);
+            Object info = read(player, "mVodInfo");
+            String line = (String) info.getClass().getField("playFlag").get(info);
+            boolean correct = site.startsWith(":") ? source.startsWith("tvx@") && source.endsWith(site) : site.equals(source);
+            Object view = video(player);
+            return correct && flag.equals(line) && view != null
+                    && (Boolean) view.getClass().getMethod("isPlaying").invoke(view) && position(player) >= minimum;
+        }), 125000, "playback did not progress on " + site + "/" + flag + " above " + minimum);
+        Log.i("TVXPreview2", "Rendering progress: " + site + "/" + flag + " position=" + main(() -> position(player)));
+    }
+
+    private String source(Activity player) throws Exception { return (String) read(player, "sourceKey"); }
+    private Object video(Activity player) throws Exception { return read(player, "mVideoView"); }
+    private long position(Activity player) throws Exception {
+        Object video = video(player);
+        return video == null ? 0L : ((Number) video.getClass().getMethod("getCurrentPosition").invoke(video)).longValue();
+    }
+
+    private void close(Activity activity) throws Exception {
+        for (int i = 0; i < 3 && !main(activity::isFinishing); i++) {
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            SystemClock.sleep(400);
+        }
+        waitUntil(() -> main(activity::isFinishing), 5000, "Back did not finish " + activity.getLocalClassName());
+        active = null;
+    }
+
+    private Object read(Object object, String name) throws Exception {
+        Field field = object.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(object);
+    }
+
+    private <T> T main(Callable<T> action) throws Exception {
+        FutureTask<T> task = new FutureTask<>(action);
+        runOnMainSync(task);
+        return task.get();
+    }
+
+    private static void waitUntil(Callable<Boolean> condition, long time, String failure) throws Exception {
+        long stop = SystemClock.elapsedRealtime() + time;
+        do {
+            if (condition.call()) return;
+            SystemClock.sleep(350);
+        } while (SystemClock.elapsedRealtime() < stop);
+        throw new AssertionError(failure);
+    }
+
+    private interface Case { void run() throws Exception; }
+    private void runCase(String name, Case test) {
+        if (only != null && !only.equals(name)) return;
+        try {
+            test.run();
+            report.putString(name, "PASS");
+            Log.i("TVXPreview2", name + " PASS");
+        } catch (Throwable ex) {
+            record(name, ex);
+            if (active != null) {
+                final Activity unfinished = active;
+                runOnMainSync(unfinished::finish);
+                active = null;
+            }
+        }
+    }
+
+    private void record(String name, Throwable error) {
+        report.putString(name, "FAIL " + error);
+        report.putBoolean("failed", true);
+        Log.e("TVXPreview2", name, error);
+    }
+
+    private static void check(boolean condition, String detail) {
+        if (!condition) throw new AssertionError(detail);
+    }
+}

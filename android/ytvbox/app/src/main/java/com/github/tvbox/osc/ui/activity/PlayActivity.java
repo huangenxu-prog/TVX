@@ -240,7 +240,7 @@ public class PlayActivity extends BaseActivity {
             public boolean handleMessage(@NonNull Message msg) {
                 if (msg.what == 100) {
                     stopParse();
-                    errorWithRetry("嗅探错误", false);
+                    errorWithRetry("嗅探错误");
                 } else if (msg.what == 200) {
                     if (mHandler.hasMessages(100)) {
                         setTip("加载完成，嗅探视频中", true, false);
@@ -360,7 +360,7 @@ public class PlayActivity extends BaseActivity {
 
             @Override
             public void errReplay() {
-                errorWithRetry("视频播放出错", false);
+                errorWithRetry("视频播放出错");
             }
 
             @Override
@@ -676,7 +676,7 @@ public class PlayActivity extends BaseActivity {
         mPlayLoadErr.setVisibility(View.GONE);
     }
 
-    void errorWithRetry(String err, boolean finish) {
+    void errorWithRetry(String err) {
         long attempt = playAttempt;
         mHandler.post(() -> {
             if (attempt != playAttempt || !acceptsPlayback()
@@ -685,7 +685,7 @@ public class PlayActivity extends BaseActivity {
             mHandler.removeCallbacks(startupTimeout);
             mHandler.removeMessages(300);
             captureResumePosition();
-            if (autoRetry() || tryAutomaticLine() || tryAutomaticSite(err, finish)) return;
+            if (autoRetry() || tryAutomaticLine() || tryAutomaticSite(err)) return;
             setTip(err, false, true);
         });
     }
@@ -716,7 +716,7 @@ public class PlayActivity extends BaseActivity {
 
     void playUrl(String url, HashMap<String, String> headers) {
         if (url == null || url.trim().isEmpty()) {
-            errorWithRetry("播放地址为空", false);
+            errorWithRetry("播放地址为空");
             return;
         }
         long attempt = playAttempt;
@@ -1076,10 +1076,10 @@ public class PlayActivity extends BaseActivity {
                     }
                     checkDanmu(danmaku);
                 } catch (Throwable th) {
-                    errorWithRetry("获取播放信息错误", true);
+                    errorWithRetry("获取播放信息错误");
                 }
             } else {
-                errorWithRetry("获取播放信息错误", true);
+                errorWithRetry("获取播放信息错误");
             }
         }
     };
@@ -1419,7 +1419,7 @@ public class PlayActivity extends BaseActivity {
     private long automaticResume;
     private long activeDeadlineAttempt;
     private final Runnable startupTimeout = () -> {
-        if (activeDeadlineAttempt == playAttempt) errorWithRetry("播放启动超时", false);
+        if (activeDeadlineAttempt == playAttempt) errorWithRetry("播放启动超时");
     };
 
     private boolean acceptsPlayback() {
@@ -1459,7 +1459,7 @@ public class PlayActivity extends BaseActivity {
         initPlayerCfg();
     }
 
-    private boolean tryAutomaticSite(String err, boolean finish) {
+    private boolean tryAutomaticSite(String err) {
         if (siteFallback == null || sourceBean == null || !sourceBean.isChangeable() || mVideoView == null || isFinishing()) return false;
         long attempt = playAttempt;
         boolean started = siteFallback.start(mVodInfo, new com.github.tvbox.osc.util.VodSiteFallback.Callback() {
@@ -1645,7 +1645,7 @@ public class PlayActivity extends BaseActivity {
                 parseBean.setUrl(playUrl);
             }
         }
-        if (parseBean == null) errorWithRetry("没有可用解析线路", false);
+        if (parseBean == null) errorWithRetry("没有可用解析线路");
         else doParse(parseBean);
     }
 
@@ -1791,7 +1791,7 @@ public class PlayActivity extends BaseActivity {
                                 playUrl(rs.getString("url"), headers);
                             } catch (Throwable e) {
                                 e.printStackTrace();
-                                errorWithRetry("解析错误", false);
+                                errorWithRetry("解析错误");
 //                                setTip("解析错误", false, true);
                             }
                         }
@@ -1800,7 +1800,7 @@ public class PlayActivity extends BaseActivity {
                         public void onError(Response<String> response) {
                             if (request != parseAttempt) return;
                             super.onError(response);
-                            errorWithRetry("解析错误", false);
+                            errorWithRetry("解析错误");
 //                            setTip("解析错误", false, true);
                         }
                     });
@@ -1819,7 +1819,7 @@ public class PlayActivity extends BaseActivity {
                     JSONObject rs = ApiConfig.get().forSource(sourceKey).jsonExt(pb.getUrl(), jxs, webUrl);
                     if (request != parseAttempt) return;
                     if (rs == null || !rs.has("url") || rs.optString("url").isEmpty()) {
-//                        errorWithRetry("解析错误", false);//没有url重试也没有重新获取
+//                        errorWithRetry("解析错误");//没有url重试也没有重新获取
                         setTip("解析错误", false, true);
                     } else {
                         HashMap<String, String> headers = null;

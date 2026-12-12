@@ -29,7 +29,6 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.DiffUtil;
 
 import com.chad.library.adapter.base.BaseQuickAdapter;
-import com.github.catvod.crawler.JsLoader;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
@@ -55,6 +54,7 @@ import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.SearchHelper;
 import com.github.tvbox.osc.util.SettingsUtil;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
+import com.github.tvbox.osc.util.VodSearchSession;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -79,7 +79,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import me.jessyan.autosize.utils.AutoSizeUtils;
 
@@ -173,24 +172,6 @@ public class SearchActivity extends BaseActivity {
         return rootView.getBottom() == r.bottom;
     }
 
-    private List<Runnable> pauseRunnable = null;
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (pauseRunnable != null && pauseRunnable.size() > 0) {
-            allRunCount.set(pauseRunnable.size());
-            if (sourceViewModel != null) {
-                sourceViewModel.initExecutor();
-                for (Runnable runnable : pauseRunnable) {
-                    sourceViewModel.execute(runnable);
-                }
-            }
-            pauseRunnable.clear();
-            pauseRunnable = null;
-        }
-    }
-
     private void initView() {
         EventBus.getDefault().register(this);
         llLayout = findViewById(R.id.llLayout);
@@ -264,15 +245,6 @@ public class SearchActivity extends BaseActivity {
                 FastClickCheckUtil.check(view);
                 Movie.Video video = searchAdapter.getData().get(position);
                 if (video != null) {
-                    try {
-                        if (sourceViewModel != null) {
-                            pauseRunnable = sourceViewModel.shutdownNow();
-                            JsLoader.stopAll();
-                            sourceViewModel.destroyExecutor();
-                        }
-                    } catch (Throwable th) {
-                        th.printStackTrace();
-                    }
                     Bundle bundle = new Bundle();
                     bundle.putString("id", video.id);
                     bundle.putString("sourceKey", video.sourceKey);
@@ -586,6 +558,7 @@ public class SearchActivity extends BaseActivity {
 
     private void initViewModel() {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
+        searchSession = new VodSearchSession(sourceViewModel);
         searchPresenter = new SearchPresenter();
     }
 
@@ -730,26 +703,10 @@ public class SearchActivity extends BaseActivity {
         searchResult();
     }
 
-    private final AtomicInteger allRunCount = new AtomicInteger(0);
-    private final com.github.tvbox.osc.util.LatestRequest searchRequests =
-            new com.github.tvbox.osc.util.LatestRequest();
-    private Object searchTag = new Object();
+    private VodSearchSession searchSession;
 
     private void searchResult() {
-        try {
-            sourceViewModel.shutdownNow();
-            sourceViewModel.initExecutor();
-        } catch (Throwable th) {
-            th.printStackTrace();
-        } finally {
-            searchGroups.clear();
-            searchAdapter.setNewData(new ArrayList<>());
-            allRunCount.set(0);
-        }
-
-        long request = searchRequests.begin();
-        final Object tag = searchTag;
-        final String title = searchTitle;
+        searchGroups.clear();
         List<SourceBean> searchRequestList = new ArrayList<>();
 
         boolean equals = this.sKey.equals("filter__home");
@@ -777,43 +734,15 @@ public class SearchActivity extends BaseActivity {
                 local.add(bean);
             }
         }
-        List<String> repositories = global ? ApiConfig.get().repositories().ids() : java.util.Collections.emptyList();
-        allRunCount.set(local.size() + (repositories.isEmpty() ? 0 : 1));
-        if (allRunCount.get() == 0) {
+        if (local.isEmpty() && (!global || ApiConfig.get().repositories().ids().isEmpty())) {
             Toast.makeText(mContext, getString(R.string.search_site), Toast.LENGTH_SHORT).show();
-            showEmpty();
-            return;
         }
-        submitSearchSites(local, request, tag, title);
-        if (!repositories.isEmpty()) searchRepository(repositories, 0, request, tag, title);
-    }
-
-    private void submitSearchSites(List<SourceBean> sites, long request, Object tag, String title) {
-        for (SourceBean site : sites) {
-            sourceViewModel.execute(() -> {
-                if (searchRequests.isCurrent(request)) {
-                    sourceViewModel.searchVod(site, title, false, tag,
-                            data -> searchRequests.commit(request, () -> searchData(data)));
-                }
-            });
-        }
-    }
-
-    private void searchRepository(List<String> repositories, int index, long request, Object tag, String title) {
-        if (!searchRequests.isCurrent(request)) return;
-        if (index >= repositories.size()) {
-            searchData(null);
-            return;
-        }
-        ApiConfig.get().repositories().load(repositories.get(index), sites -> {
-            if (!searchRequests.isCurrent(request)) return;
-            List<SourceBean> enabled = new ArrayList<>();
-            for (SourceBean site : sites) {
-                if (site.isSearchable()) enabled.add(site);
+        searchSession.start(searchTitle, local, global, new VodSearchSession.Listener() {
+            @Override public void site(SourceBean site) { }
+            @Override public void result(AbsXml data) { searchData(data); }
+            @Override public void complete() {
+                if (searchAdapter.getData().isEmpty()) showEmpty();
             }
-            allRunCount.addAndGet(enabled.size());
-            submitSearchSites(enabled, request, tag, title);
-            searchRepository(repositories, index + 1, request, tag, title);
         });
     }
 
@@ -827,6 +756,7 @@ public class SearchActivity extends BaseActivity {
                     data.add(video);
                 }
             }
+            if (data.isEmpty()) return;
             if (searchAdapter.getData().size() > 0) {
                 searchAdapter.addData(data);
             } else {
@@ -839,34 +769,16 @@ public class SearchActivity extends BaseActivity {
             }
         }
 
-        int count = allRunCount.decrementAndGet();
-        if (count <= 0) {
-            if (searchAdapter.getData().size() <= 0) {
-                showEmpty();
-            }
-            cancel();
-        }
     }
 
     private void cancel() {
-        searchRequests.invalidate();
-        OkGo.getInstance().cancelTag(searchTag);
-        searchTag = new Object();
+        if (searchSession != null) searchSession.cancel();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
         cancel();
-        try {
-            if (sourceViewModel != null) {
-                sourceViewModel.shutdownNow();
-                sourceViewModel.destroyExecutor();
-                JsLoader.stopAll();
-            }
-        } catch (Throwable th) {
-            th.printStackTrace();
-        }
         EventBus.getDefault().unregister(this);
     }
 

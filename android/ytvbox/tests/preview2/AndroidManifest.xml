@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tvx.acceptance">
+    <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28" />
+    <application />
+    <instrumentation android:name=".Preview2Acceptance" android:targetPackage="com.huangenxu.tvx.preview" />
+</manifest>
