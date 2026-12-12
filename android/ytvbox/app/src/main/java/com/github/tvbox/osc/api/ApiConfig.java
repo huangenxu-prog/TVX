@@ -67,7 +67,19 @@ import com.github.tvbox.osc.util.LOG;
  * @description:
  */
 public class ApiConfig {
-    private static ApiConfig instance;
+    private static volatile ApiConfig instance;
+    private final String namespace;
+    private final VodRepositories repositories;
+
+    public VodRepositories repositories() { return repositories; }
+
+    public ApiConfig forSource(String key) {
+        if (repositories == null || key == null || sourceBeanList.containsKey(key)) return this;
+        ApiConfig owner = repositories.owner(key);
+        return owner == null ? this : owner;
+    }
+
+    public String repositoryOf(String key) { return forSource(key).namespace; }
     private final LatestRequest configRequests = new LatestRequest();
     private final LatestRequest jarRequests = new LatestRequest();
     private final Object configRequestTag = new Object();
@@ -88,15 +100,20 @@ public class ApiConfig {
     public JsonArray livePlayHeaders;
     private final SourceBean emptyHome = new SourceBean();
 
-    private final JarLoader jarLoader = new JarLoader();
-    private final JsLoader jsLoader = new JsLoader();
+    private final JarLoader jarLoader;
+    private final JsLoader jsLoader;
     private final IPyLoader pyLoader =  new pyLoader();
     private final String userAgent = "okhttp/3.15";
 
     private final String requestAccept = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9";
 
-    private ApiConfig() {
-        clearLoader();
+    private ApiConfig() { this(""); }
+
+    ApiConfig(String namespace) {
+        this.namespace = namespace;
+        jarLoader = new JarLoader(namespace);
+        jsLoader = new JsLoader(namespace);
+        repositories = namespace.isEmpty() ? new VodRepositories() : null;
         sourceBeanList = new LinkedHashMap<>();
         liveChannelGroupList = new ArrayList<>();
         parseBeanList = new ArrayList<>();
@@ -164,6 +181,7 @@ public class ApiConfig {
     /** Discard state tied to the previous API while retaining the user's persisted preference. */
     public void clearConfiguration() {
         synchronized (configRequests) {
+            if (repositories != null) repositories.replace(java.util.Collections.emptyList());
             configRequests.invalidate();
             jarRequests.invalidate();
             OkGo.getInstance().cancelTag(configRequestTag);
@@ -201,13 +219,17 @@ public class ApiConfig {
             configRequests.commit(request, () -> callback.error("源地址为空"));
             return;
         }
+        loadConfigUrl(request, apiUrl, useCache, callback, 0, true);
+    }
+
+    private void loadConfigUrl(long request, String apiUrl, boolean useCache,
+                               LoadConfigCallback callback, int directoryDepth, boolean resetRepositories) {
         File cache = new File(App.getInstance().getFilesDir(), MD5.encode(apiUrl));
         if (useCache && cache.exists()) {
             try {
                 String json = readConfigFile(cache);
                 configRequests.commit(request, () -> {
-                    parseJson(apiUrl, json);
-                    callback.success();
+                    acceptConfig(request, apiUrl, json, useCache, callback, directoryDepth, resetRepositories);
                 });
                 return;
             } catch (Throwable th) {
@@ -218,7 +240,7 @@ public class ApiConfig {
         String tempKey = null;
         String configUrl;
         if (apiUrl.contains(";pk;")) {
-            String[] parts = apiUrl.split(";pk;");
+            String[] parts = apiUrl.split(";pk;", 2);
             tempKey = parts[1];
             configUrl = parts[0].startsWith("clan") ? clanToAddress(parts[0])
                     : parts[0].startsWith("http") ? parts[0] : "http://" + parts[0];
@@ -236,13 +258,12 @@ public class ApiConfig {
                         try {
                             configRequests.commit(request, () -> {
                                 String json = response.body();
-                                parseJson(apiUrl, json);
+                                acceptConfig(request, apiUrl, json, useCache, callback, directoryDepth, resetRepositories);
                                 try (FileOutputStream output = new FileOutputStream(cache)) {
                                     output.write(json.getBytes("UTF-8"));
                                 } catch (IOException e) {
                                     e.printStackTrace();
                                 }
-                                callback.success();
                             });
                         } catch (Throwable th) {
                             th.printStackTrace();
@@ -257,8 +278,7 @@ public class ApiConfig {
                             try {
                                 String json = readConfigFile(cache);
                                 configRequests.commit(request, () -> {
-                                    parseJson(apiUrl, json);
-                                    callback.success();
+                                    acceptConfig(request, apiUrl, json, true, callback, directoryDepth, resetRepositories);
                                 });
                                 return;
                             } catch (Throwable th) {
@@ -276,6 +296,61 @@ public class ApiConfig {
                         return fixContentPath(apiUrl, result);
                     }
                 });
+    }
+
+    private void acceptConfig(long request, String apiUrl, String json, boolean useCache,
+                              LoadConfigCallback callback, int directoryDepth, boolean resetRepositories) {
+        JsonObject config = new Gson().fromJson(json, JsonObject.class);
+        if (config == null) throw new IllegalArgumentException("Empty source configuration");
+        if (!config.has("sites") && !config.has("video") && config.has("urls")) {
+            if (directoryDepth != 0 || repositories == null) {
+                callback.error("备用仓库必须是单仓配置");
+                return;
+            }
+            List<String> urls = VodRepositories.readUrls(apiUrl, config.getAsJsonArray("urls"));
+            loadPrimary(request, urls, 0, useCache, callback);
+            return;
+        }
+        parseJson(apiUrl, config);
+        if (resetRepositories && repositories != null) repositories.replace(java.util.Collections.emptyList());
+        callback.success();
+    }
+
+    private void loadPrimary(long request, List<String> urls, int index, boolean useCache,
+                             LoadConfigCallback callback) {
+        if (!configRequests.isCurrent(request)) return;
+        if (index >= urls.size()) {
+            callback.error("多仓配置没有可用的主仓库");
+            return;
+        }
+        loadConfigUrl(request, urls.get(index), useCache, new LoadConfigCallback() {
+            @Override public void success() {
+                List<String> alternatives = new ArrayList<>(urls);
+                alternatives.remove(index);
+                repositories.replace(alternatives);
+                callback.success();
+            }
+
+            @Override public void retry() { error(""); }
+
+            @Override public void error(String message) {
+                loadPrimary(request, urls, index + 1, useCache, callback);
+            }
+        }, 1, false);
+    }
+
+    void loadVodRepository(String url, LoadConfigCallback callback) {
+        long request = configRequests.begin();
+        loadConfigUrl(request, url, true, callback, 1, false);
+    }
+
+    void abandonVodRepository() {
+        configRequests.invalidate();
+        jarRequests.invalidate();
+        OkGo.getInstance().cancelTag(configRequestTag);
+        OkGo.getInstance().cancelTag(jarRequestTag);
+        jarExecutor.shutdownNow();
+        clearLoader();
     }
 
     private String readConfigFile(File file) throws IOException {
@@ -308,11 +383,13 @@ public class ApiConfig {
         String[] urls = spider.split(";md5;");
         String jarUrl = urls[0];
         String md5 = urls.length > 1 ? urls[1].trim() : "";
-        File cache = new File(App.getInstance().getFilesDir(), "csp/" + MD5.string2MD5(jarUrl) + ".jar");
+        File cache = new File(App.getInstance().getFilesDir(), "csp/" + MD5.string2MD5(jarUrl + namespace) + ".jar");
         if (cache.exists() && (useCache || (!md5.isEmpty() && MD5.getFileMd5(cache).equalsIgnoreCase(md5))
                 || (md5.isEmpty() && Boolean.parseBoolean(jarCache) && !FileUtils.isWeekAgo(cache)))) {
             final boolean[] loaded = {false};
-            commitJar(config, jar, () -> loaded[0] = jarLoader.load(cache.getAbsolutePath()));
+            if (namespace.isEmpty()) commitJar(config, jar, () -> loaded[0] = jarLoader.load(cache.getAbsolutePath()));
+            else if (configRequests.isCurrent(config) && jarRequests.isCurrent(jar))
+                loaded[0] = jarLoader.load(cache.getAbsolutePath());
             if (loaded[0]) {
                 commitJar(config, jar, callback::success);
                 return;
@@ -332,7 +409,7 @@ public class ApiConfig {
                     public File convertResponse(okhttp3.Response response) throws Throwable {
                         if (!configRequests.isCurrent(config) || !jarRequests.isCurrent(jar)) return null;
                         File parent = download.getParentFile();
-                        if (parent != null && !parent.exists() && !parent.mkdirs()) throw new IOException("无法创建JAR缓存目录");
+                        if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) throw new IOException("无法创建JAR缓存目录");
                         if (response.body() == null) throw new IOException("JAR data is empty");
                         try (FileOutputStream output = new FileOutputStream(download)) {
                             if (isJarInImg) {
@@ -359,18 +436,36 @@ public class ApiConfig {
 
                     @Override
                     public void onSuccess(Response<File> response) {
+                        if (namespace.isEmpty()) publishJar(response.body(), true);
+                        else if (!jarExecutor.isShutdown()) {
+                            try {
+                                jarExecutor.execute(() -> publishJar(response.body(), false));
+                            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                                download.delete();
+                            }
+                        } else download.delete();
+                    }
+
+                    private void publishJar(File file, boolean primary) {
                         try {
+                            boolean[] installed = {false};
                             commitJar(config, jar, () -> {
-                                if (response.body() == null || !download.exists()) {
+                                if (file == null || !download.exists()) {
                                     callback.error("从网络上加载jar地址字节数据为空");
                                 } else if (!download.renameTo(cache)) {
                                     callback.error("无法写入JAR缓存");
-                                } else if (jarLoader.load(cache.getAbsolutePath())) {
-                                    callback.success();
-                                } else {
-                                    callback.error("从网络上加载jar写入缓存后加载失败");
-                                }
+                                } else if (primary) {
+                                    if (jarLoader.load(cache.getAbsolutePath())) callback.success();
+                                    else callback.error("从网络上加载jar写入缓存后加载失败");
+                                } else installed[0] = true;
                             });
+                            if (installed[0]) {
+                                boolean loaded = jarLoader.load(cache.getAbsolutePath());
+                                commitJar(config, jar, () -> {
+                                    if (loaded) callback.success();
+                                    else callback.error("从网络上加载jar写入缓存后加载失败");
+                                });
+                            }
                         } catch (Exception e) {
                             commitJar(config, jar, () -> callback.error("JAR加载异常: " + e.getMessage()));
                         } finally {
@@ -382,7 +477,7 @@ public class ApiConfig {
                     public void onError(Response<File> response) {
                         download.delete();
                         commitJar(config, jar, () -> {
-                            if (cache.exists()) jarLoader.load(cache.getAbsolutePath());
+                            if (namespace.isEmpty() && cache.exists()) jarLoader.load(cache.getAbsolutePath());
                             Throwable error = response.getException();
                             callback.error(error != null ? "从网络上加载jar失败：" + error.getMessage() : "未知网络错误");
                         });
@@ -390,13 +485,16 @@ public class ApiConfig {
                 });
     }
 
-    private static  String jarCache ="true";
-    private void parseJson(String apiUrl, String jsonStr) {
-//        pyLoader.setConfig(jsonStr);
-        JsonObject infoJson = new Gson().fromJson(jsonStr, JsonObject.class);
+    private String jarCache = "true";
+    private void parseJson(String apiUrl, JsonObject infoJson) {
+        JsonObject video = infoJson.has("video") ? infoJson.getAsJsonObject("video") : infoJson;
+        JsonArray sites = video.getAsJsonArray("sites");
+        if (sites == null || sites.size() == 0) throw new IllegalArgumentException("No sites in source configuration");
         jarCache = DefaultConfig.safeJsonString(infoJson, "jarCache", "true");
-        // spider
         spider = DefaultConfig.safeJsonString(infoJson, "spider", "");
+        parseVodSites(sites);
+        parseVodParsers(infoJson);
+        if (repositories == null) return;
         // doh: 源配置的安全DNS列表, 用其 ips 作为 DoH 引导解析, 系统DNS失联时安全DNS仍可用
         OkGoHelper.applyDohIps(infoJson.has("doh") && infoJson.get("doh").isJsonArray()
                 ? Doh.arrayFrom(infoJson.get("doh").toString()) : null);
@@ -404,80 +502,6 @@ public class ApiConfig {
         wallpaper = DefaultConfig.safeJsonString(infoJson, "wallpaper", "");
         // 直播播放请求头
         livePlayHeaders = infoJson.getAsJsonArray("livePlayHeaders");
-        sourceBeanList.clear();
-        mHomeSource = null;
-        mDefaultParse = null;
-        // 远端站点源
-        SourceBean firstSite = null;
-        JsonArray sites = infoJson.has("video") ? infoJson.getAsJsonObject("video").getAsJsonArray("sites") : infoJson.get("sites").getAsJsonArray();
-        for (JsonElement opt : sites) {
-            JsonObject obj = (JsonObject) opt;
-            SourceBean sb = new SourceBean();
-            String siteKey = obj.get("key").getAsString().trim();
-            sb.setKey(siteKey);
-            sb.setName(obj.has("name")?obj.get("name").getAsString().trim():siteKey);
-            sb.setType(obj.get("type").getAsInt());
-            sb.setApi(obj.get("api").getAsString().trim());
-            sb.setSearchable(DefaultConfig.safeJsonInt(obj, "searchable", 1));
-            sb.setQuickSearch(DefaultConfig.safeJsonInt(obj, "quickSearch", 1));
-            sb.setChangeable(DefaultConfig.safeJsonInt(obj, "changeable", 1));
-            if(siteKey.startsWith("py_")){
-                sb.setFilterable(1);
-            }else {
-                sb.setFilterable(DefaultConfig.safeJsonInt(obj, "filterable", 1));
-            }
-            sb.setHide(DefaultConfig.safeJsonInt(obj, "hide", 0));
-            sb.setPlayerUrl(DefaultConfig.safeJsonString(obj, "playUrl", ""));
-            sb.setExt(DefaultConfig.safeJsonString(obj, "ext", ""));
-            sb.setJar(DefaultConfig.safeJsonString(obj, "jar", ""));
-            sb.setPlayerType(DefaultConfig.safeJsonInt(obj, "playerType", -1));
-            sb.setCategories(DefaultConfig.safeJsonStringList(obj, "categories"));
-            sb.setClickSelector(DefaultConfig.safeJsonString(obj, "click", ""));
-            sb.setStyle(DefaultConfig.safeJsonString(obj, "style", ""));
-            if (firstSite == null && sb.getHide() == 0)
-                firstSite = sb;
-            sourceBeanList.put(siteKey, sb);
-        }
-        if (firstSite != null) {
-            String home = Hawk.get(HawkConfig.HOME_API, "");
-            SourceBean sh = getSource(home);
-            if (sh == null || sh.getHide() == 1)
-                setSourceBean(firstSite);
-            else
-                setSourceBean(sh);
-        }
-        // 需要使用vip解析的flag
-        vipParseFlags = DefaultConfig.safeJsonStringList(infoJson, "flags");
-        // 解析地址
-        parseBeanList.clear();
-        if (infoJson.has("parses")) {
-            JsonArray parses = infoJson.get("parses").getAsJsonArray();
-            for (JsonElement opt : parses) {
-                JsonObject obj = (JsonObject) opt;
-                ParseBean pb = new ParseBean();
-                pb.setName(obj.get("name").getAsString().trim());
-                pb.setUrl(obj.get("url").getAsString().trim());
-                String ext = obj.has("ext") ? obj.get("ext").getAsJsonObject().toString() : "";
-                pb.setExt(ext);
-                pb.setType(DefaultConfig.safeJsonInt(obj, "type", 0));
-                parseBeanList.add(pb);
-            }
-            if(!parseBeanList.isEmpty()){
-                addSuperParse();
-            }
-        }
-        // 获取默认解析
-        if (parseBeanList != null && parseBeanList.size() > 0) {
-            String defaultParse = Hawk.get(HawkConfig.DEFAULT_PARSE, "");
-            if (!TextUtils.isEmpty(defaultParse))
-                for (ParseBean pb : parseBeanList) {
-                    if (pb.getName().equals(defaultParse))
-                        setDefaultParse(pb);
-                }
-            if (mDefaultParse == null)
-                setDefaultParse(parseBeanList.get(0));
-        }
-
         applyLiveConfig(apiUrl, infoJson);
         loadedConfig = infoJson;
         loadedApiUrl = apiUrl;
@@ -607,6 +631,91 @@ public class ApiConfig {
                 liveHistory.remove(20);
             Hawk.put(HawkConfig.LIVE_HISTORY, liveHistory);
         }
+    }
+
+    private void parseVodSites(JsonArray sites) {
+        sourceBeanList.clear();
+        mHomeSource = null;
+        mDefaultParse = null;
+        SourceBean firstSite = null;
+        for (JsonElement opt : sites) {
+            JsonObject obj = (JsonObject) opt;
+            SourceBean sb = new SourceBean();
+            String siteKey = obj.get("key").getAsString().trim();
+            sb.setKey(namespace.isEmpty() ? siteKey : namespace + ":" + siteKey);
+            sb.setName(obj.has("name")?obj.get("name").getAsString().trim():siteKey);
+            sb.setType(obj.get("type").getAsInt());
+            sb.setApi(obj.get("api").getAsString().trim());
+            sb.setSearchable(DefaultConfig.safeJsonInt(obj, "searchable", 1));
+            sb.setQuickSearch(DefaultConfig.safeJsonInt(obj, "quickSearch", 1));
+            sb.setChangeable(DefaultConfig.safeJsonInt(obj, "changeable", 1));
+            if(siteKey.startsWith("py_")){
+                sb.setFilterable(1);
+            }else {
+                sb.setFilterable(DefaultConfig.safeJsonInt(obj, "filterable", 1));
+            }
+            sb.setHide(DefaultConfig.safeJsonInt(obj, "hide", 0));
+            sb.setPlayerUrl(DefaultConfig.safeJsonString(obj, "playUrl", ""));
+            sb.setExt(DefaultConfig.safeJsonString(obj, "ext", ""));
+            sb.setJar(DefaultConfig.safeJsonString(obj, "jar", ""));
+            sb.setPlayerType(DefaultConfig.safeJsonInt(obj, "playerType", -1));
+            sb.setCategories(DefaultConfig.safeJsonStringList(obj, "categories"));
+            sb.setClickSelector(DefaultConfig.safeJsonString(obj, "click", ""));
+            sb.setStyle(DefaultConfig.safeJsonString(obj, "style", ""));
+            if (firstSite == null && sb.getHide() == 0)
+                firstSite = sb;
+            sourceBeanList.put(sb.getKey(), sb);
+        }
+        if (repositories == null) {
+            mHomeSource = firstSite;
+        } else if (firstSite != null) {
+            String home = Hawk.get(HawkConfig.HOME_API, "");
+            SourceBean sh = getSource(home);
+            if (sh == null || sh.getHide() == 1)
+                setSourceBean(firstSite);
+            else
+                setSourceBean(sh);
+        }
+    }
+
+    private void parseVodParsers(JsonObject infoJson) {
+        // 需要使用vip解析的flag
+        vipParseFlags = DefaultConfig.safeJsonStringList(infoJson, "flags");
+        // 解析地址
+        parseBeanList.clear();
+        if (infoJson.has("parses")) {
+            JsonArray parses = infoJson.get("parses").getAsJsonArray();
+            for (JsonElement opt : parses) {
+                JsonObject obj = (JsonObject) opt;
+                ParseBean pb = new ParseBean();
+                pb.setName(obj.get("name").getAsString().trim());
+                pb.setUrl(obj.get("url").getAsString().trim());
+                String ext = obj.has("ext") ? obj.get("ext").getAsJsonObject().toString() : "";
+                pb.setExt(ext);
+                pb.setType(DefaultConfig.safeJsonInt(obj, "type", 0));
+                parseBeanList.add(pb);
+            }
+            if(!parseBeanList.isEmpty()){
+                addSuperParse();
+            }
+        }
+        // 获取默认解析
+        if (repositories == null) {
+            if (!parseBeanList.isEmpty()) {
+                mDefaultParse = parseBeanList.get(0);
+                mDefaultParse.setDefault(true);
+            }
+        } else if (!parseBeanList.isEmpty()) {
+            String defaultParse = Hawk.get(HawkConfig.DEFAULT_PARSE, "");
+            if (!TextUtils.isEmpty(defaultParse))
+                for (ParseBean pb : parseBeanList) {
+                    if (pb.getName().equals(defaultParse))
+                        setDefaultParse(pb);
+                }
+            if (mDefaultParse == null)
+                setDefaultParse(parseBeanList.get(0));
+        }
+
     }
 
     public static void putEPGHistory(String url) {
@@ -817,6 +926,8 @@ public class ApiConfig {
     }
 
     public Spider getCSP(SourceBean sourceBean) {
+        ApiConfig owner = forSource(sourceBean.getKey());
+        if (owner != this) return owner.getCSP(sourceBean);
         if (sourceBean.getApi().endsWith(".js") || sourceBean.getApi().contains(".js?")){
             return jsLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
         }else if (sourceBean.getApi().contains(".py")) {
@@ -831,12 +942,18 @@ public class ApiConfig {
     }
 	
     public Object[] proxyLocal(Map<String,String> param) {
+        String siteKey = param.get("siteKey");
+        ApiConfig owner = forSource(siteKey);
+        if (owner != this) return owner.proxyLocal(param);
         if ("js".equals(param.get("do"))) {
             return jsLoader.proxyInvoke(param);
         }
-        SourceBean sourceBean = ApiConfig.get().getHomeSourceBean(); 
+        SourceBean sourceBean = getSource(siteKey);
+        if (sourceBean == null) sourceBean = getHomeSourceBean();
         String apiString = sourceBean.getApi();
-        return apiString.contains(".py") ? pyLoader.proxyInvoke(param) : jarLoader.proxyInvoke(param);
+        if (apiString.contains(".py")) return pyLoader.proxyInvoke(param);
+        if (apiString.endsWith(".js") || apiString.contains(".js?")) return jsLoader.proxyInvoke(param);
+        return jarLoader.proxyInvoke(param);
     }
 
     public JSONObject jsonExt(String key, LinkedHashMap<String, String> jxs, String url) {
@@ -862,9 +979,7 @@ public class ApiConfig {
     }
 
     public SourceBean getSource(String key) {
-        if (!sourceBeanList.containsKey(key))
-            return null;
-        return sourceBeanList.get(key);
+        return forSource(key).sourceBeanList.get(key);
     }
 
     public void setSourceBean(SourceBean sourceBean) {

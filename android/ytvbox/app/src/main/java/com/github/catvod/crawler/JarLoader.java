@@ -31,7 +31,13 @@ public class JarLoader {
     private final ConcurrentHashMap<String, DexClassLoader> classLoaders = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Method> proxyMethods = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
+    private final String namespace;
+    private final ConcurrentHashMap<String, String> siteJarKeys = new ConcurrentHashMap<>();
     private volatile String recentJarKey = "";
+
+    public JarLoader() { this(""); }
+
+    public JarLoader(String namespace) { this.namespace = namespace; }
 
     /**
      * 不要在主线程调用我
@@ -46,6 +52,7 @@ public class JarLoader {
     public void clear() {
         spiders.clear();
         proxyMethods.clear();
+        siteJarKeys.clear();
         classLoaders.clear();
     }
 
@@ -134,23 +141,21 @@ public class JarLoader {
             }
         }
         try {
-            Response response = OkGo.<File>get(jar).execute();
-            assert response.body() != null;
-            InputStream is = response.body().byteStream();
-            OutputStream os = new FileOutputStream(cache);
-            try {
-                byte[] buffer = new byte[2048];
-                int length;
-                while ((length = is.read(buffer)) > 0) {
-                    os.write(buffer, 0, length);
+            File dir = cache.getParentFile();
+            if (dir == null || (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory())) return null;
+            File download = File.createTempFile(key, ".tmp", dir);
+            try (Response response = OkGo.<File>get(jar).execute()) {
+                if (!response.isSuccessful() || response.body() == null) return null;
+                try (InputStream is = response.body().byteStream();
+                     OutputStream os = new FileOutputStream(download)) {
+                    byte[] buffer = new byte[2048];
+                    int length;
+                    while ((length = is.read(buffer)) > 0) os.write(buffer, 0, length);
                 }
+                if ((!md5.isEmpty() && !MD5.getFileMd5(download).equalsIgnoreCase(md5))
+                        || !download.renameTo(cache)) return null;
             } finally {
-                try {
-                    is.close();
-                    os.close();
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
+                download.delete();
             }
             loadClassLoader(cache.getAbsolutePath(), key);
             return classLoaders.get(key);
@@ -174,10 +179,11 @@ public class JarLoader {
         } else {
             String[] urls = jar.split(";md5;");
             jarUrl = urls[0];
-            jarKey = MD5.string2MD5(jarUrl);
+            jarKey = MD5.string2MD5(jarUrl + namespace);
             jarMd5 = urls.length > 1 ? urls[1].trim() : "";
         }
         recentJarKey = jarKey;
+        siteJarKeys.put(key, jarKey);
         assert jarKey != null;
         DexClassLoader classLoader = jarKey.equals("main")? classLoaders.get("main"):loadJarInternal(jarUrl, jarMd5, jarKey);
         if (classLoader == null) return new SpiderNull();
@@ -230,7 +236,9 @@ public class JarLoader {
 
     public Object[] proxyInvoke(Map<String,String> params) {
         try {
-            Method proxyFun = proxyMethods.get(recentJarKey);
+            String key = params.get("siteKey");
+            String jar = key == null || key.isEmpty() ? recentJarKey : siteJarKeys.get(key);
+            Method proxyFun = jar == null ? null : proxyMethods.get(jar);
             if (proxyFun != null) {
                 return (Object[]) proxyFun.invoke(null, params);
             }

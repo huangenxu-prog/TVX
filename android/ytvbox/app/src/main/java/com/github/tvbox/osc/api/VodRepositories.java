@@ -1,0 +1,159 @@
+package com.github.tvbox.osc.api;
+
+import android.os.Handler;
+import android.os.Looper;
+
+import com.github.tvbox.osc.bean.SourceBean;
+import com.github.tvbox.osc.util.MD5;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/** Ordered secondary configurations. Loading one never changes the active home or live configuration. */
+public final class VodRepositories {
+    private static final int MAX_REPOSITORIES = 8;
+    private static final long LOAD_TIMEOUT_MS = 25000;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile List<Entry> entries = Collections.emptyList();
+
+    public interface Callback { void complete(List<SourceBean> sites); }
+
+    private static final class Entry {
+        final String url;
+        final String id;
+        final List<Callback> callbacks = new ArrayList<>();
+        volatile ApiConfig ready;
+        ApiConfig loading;
+
+        Entry(String url) {
+            this.url = url;
+            id = "tvx@" + MD5.string2MD5(url);
+        }
+    }
+
+    static List<String> readUrls(String parent, JsonArray urls) {
+        List<String> result = new ArrayList<>();
+        if (urls == null) return result;
+        for (JsonElement value : urls) {
+            if (!value.isJsonObject()) continue;
+            JsonObject item = value.getAsJsonObject();
+            JsonElement raw = item.get("url");
+            if (raw == null || !raw.isJsonPrimitive() || !raw.getAsJsonPrimitive().isString()) continue;
+            String address = raw.getAsString().trim();
+            if (address.isEmpty()) continue;
+            try {
+                String[] parts = address.split(";pk;", 2);
+                String root = parent.split(";pk;", 2)[0];
+                if (!root.contains("://")) root = "http://" + root;
+                URI target = URI.create(root).resolve(parts[0]).normalize();
+                if (!"https".equalsIgnoreCase(target.getScheme()) && !"http".equalsIgnoreCase(target.getScheme())) continue;
+                if (target.getHost() == null || target.getUserInfo() != null) continue;
+                String resolved = target.toString();
+                if (parts.length == 2 && !parts[1].isEmpty()) resolved += ";pk;" + parts[1];
+                if (!result.contains(resolved)) result.add(resolved);
+                if (result.size() >= MAX_REPOSITORIES) break;
+            } catch (IllegalArgumentException ignored) {
+                // Leave invalid entries out of the ordered list.
+            }
+        }
+        return result;
+    }
+
+    void replace(List<String> urls) {
+        List<Entry> previous = entries;
+        List<Entry> replacement = new ArrayList<>();
+        for (String url : urls) replacement.add(new Entry(url));
+        entries = Collections.unmodifiableList(replacement);
+        main.post(() -> {
+            for (Entry entry : previous) {
+                if (entry.loading != null) entry.loading.abandonVodRepository();
+                if (entry.ready != null) entry.ready.abandonVodRepository();
+                entry.loading = null;
+                List<Callback> callbacks = new ArrayList<>(entry.callbacks);
+                entry.callbacks.clear();
+                for (Callback callback : callbacks) callback.complete(Collections.emptyList());
+            }
+        });
+    }
+
+    public List<String> ids() {
+        List<String> ids = new ArrayList<>();
+        for (Entry entry : entries) ids.add(entry.id);
+        return ids;
+    }
+
+    ApiConfig owner(String siteKey) {
+        int separator = siteKey.indexOf(':');
+        if (separator < 0) return null;
+        String id = siteKey.substring(0, separator);
+        for (Entry entry : entries) {
+            if (entry.id.equals(id)) return entry.ready;
+        }
+        return null;
+    }
+
+    public void load(String id, Callback callback) {
+        main.post(() -> {
+            for (Entry entry : entries) {
+                if (entry.id.equals(id)) {
+                    load(entry, callback);
+                    return;
+                }
+            }
+            callback.complete(Collections.emptyList());
+        });
+    }
+
+    private void load(Entry entry, Callback callback) {
+        if (entry.ready != null) {
+            callback.complete(entry.ready.getSourceBeanList());
+            return;
+        }
+        entry.callbacks.add(callback);
+        if (entry.loading != null) return;
+        ApiConfig config = new ApiConfig(entry.id);
+        entry.loading = config;
+        Runnable timeout = () -> finish(entry, config, false);
+        main.postDelayed(timeout, LOAD_TIMEOUT_MS);
+        ApiConfig.LoadConfigCallback result = new ApiConfig.LoadConfigCallback() {
+            private void done(boolean ready) {
+                main.post(() -> {
+                    main.removeCallbacks(timeout);
+                    finish(entry, config, ready);
+                });
+            }
+
+            @Override public void success() {
+                if (config.getSpider().isEmpty()) done(true);
+                else config.loadJar(false, config.getSpider(), new ApiConfig.LoadConfigCallback() {
+                    @Override public void success() { done(true); }
+                    @Override public void retry() { done(false); }
+                    @Override public void error(String message) { done(false); }
+                });
+            }
+            @Override public void retry() { done(false); }
+            @Override public void error(String message) { done(false); }
+        };
+        try {
+            config.loadVodRepository(entry.url, result);
+        } catch (RuntimeException error) {
+            result.error(error.getMessage());
+        }
+    }
+
+    private void finish(Entry entry, ApiConfig config, boolean success) {
+        if (entry.loading != config) return;
+        entry.loading = null;
+        if (success && entries.contains(entry)) entry.ready = config;
+        else config.abandonVodRepository();
+        List<Callback> callbacks = new ArrayList<>(entry.callbacks);
+        entry.callbacks.clear();
+        List<SourceBean> sites = entry.ready == null ? Collections.emptyList() : entry.ready.getSourceBeanList();
+        for (Callback callback : callbacks) callback.complete(sites);
+    }
+}

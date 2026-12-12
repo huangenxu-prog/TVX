@@ -39,7 +39,6 @@ import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.cache.SearchHistory;
 import com.github.tvbox.osc.data.SearchPresenter;
 import com.github.tvbox.osc.event.InputMsgEvent;
-import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.event.ServerEvent;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.adapter.PinyinAdapter;
@@ -717,17 +716,6 @@ public class SearchActivity extends BaseActivity {
         }
     }
 
-    @Subscribe(threadMode = ThreadMode.MAIN)
-    public void refresh(RefreshEvent event) {
-        if (event.type == RefreshEvent.TYPE_SEARCH_RESULT) {
-            try {
-                searchData(event.obj == null ? null : (AbsXml) event.obj);
-            } catch (Exception e) {
-                searchData(null);
-            }
-        }
-    }
-
     private void initCheckedSourcesForSearch() {
         mCheckSources = SearchHelper.getSourcesForSearch();
     }
@@ -742,10 +730,14 @@ public class SearchActivity extends BaseActivity {
         searchResult();
     }
 
-    private AtomicInteger allRunCount = new AtomicInteger(0);
+    private final AtomicInteger allRunCount = new AtomicInteger(0);
+    private final com.github.tvbox.osc.util.LatestRequest searchRequests =
+            new com.github.tvbox.osc.util.LatestRequest();
+    private Object searchTag = new Object();
 
     private void searchResult() {
         try {
+            sourceViewModel.shutdownNow();
             sourceViewModel.initExecutor();
         } catch (Throwable th) {
             th.printStackTrace();
@@ -755,6 +747,9 @@ public class SearchActivity extends BaseActivity {
             allRunCount.set(0);
         }
 
+        long request = searchRequests.begin();
+        final Object tag = searchTag;
+        final String title = searchTitle;
         List<SourceBean> searchRequestList = new ArrayList<>();
 
         boolean equals = this.sKey.equals("filter__home");
@@ -775,31 +770,51 @@ public class SearchActivity extends BaseActivity {
             searchRequestList.add(ApiConfig.get().getSource(sKey));
         }
 
-        ArrayList<String> siteKey = new ArrayList<>();
+        boolean global = TextUtils.isEmpty(sKey) || (!equals && ApiConfig.get().getSource(sKey) == null);
+        List<SourceBean> local = new ArrayList<>();
         for (SourceBean bean : searchRequestList) {
-            if (!bean.isSearchable()) {
-                continue;
+            if (bean.isSearchable() && (equals || mCheckSources == null || mCheckSources.containsKey(bean.getKey()))) {
+                local.add(bean);
             }
-            if (!equals && mCheckSources != null && !mCheckSources.containsKey(bean.getKey())) {
-                continue;
-            }
-            siteKey.add(bean.getKey());
-            allRunCount.incrementAndGet();
         }
-        if (siteKey.size() <= 0) {
+        List<String> repositories = global ? ApiConfig.get().repositories().ids() : java.util.Collections.emptyList();
+        allRunCount.set(local.size() + (repositories.isEmpty() ? 0 : 1));
+        if (allRunCount.get() == 0) {
             Toast.makeText(mContext, getString(R.string.search_site), Toast.LENGTH_SHORT).show();
-            //showEmpty();
+            showEmpty();
             return;
         }
+        submitSearchSites(local, request, tag, title);
+        if (!repositories.isEmpty()) searchRepository(repositories, 0, request, tag, title);
+    }
 
-        for (String key : siteKey) {
-            sourceViewModel.execute(new Runnable() {
-                @Override
-                public void run() {
-                    sourceViewModel.getSearch(key, searchTitle);
+    private void submitSearchSites(List<SourceBean> sites, long request, Object tag, String title) {
+        for (SourceBean site : sites) {
+            sourceViewModel.execute(() -> {
+                if (searchRequests.isCurrent(request)) {
+                    sourceViewModel.searchVod(site, title, false, tag,
+                            data -> searchRequests.commit(request, () -> searchData(data)));
                 }
             });
         }
+    }
+
+    private void searchRepository(List<String> repositories, int index, long request, Object tag, String title) {
+        if (!searchRequests.isCurrent(request)) return;
+        if (index >= repositories.size()) {
+            searchData(null);
+            return;
+        }
+        ApiConfig.get().repositories().load(repositories.get(index), sites -> {
+            if (!searchRequests.isCurrent(request)) return;
+            List<SourceBean> enabled = new ArrayList<>();
+            for (SourceBean site : sites) {
+                if (site.isSearchable()) enabled.add(site);
+            }
+            allRunCount.addAndGet(enabled.size());
+            submitSearchSites(enabled, request, tag, title);
+            searchRepository(repositories, index + 1, request, tag, title);
+        });
     }
 
     private void searchData(AbsXml absXml) {
@@ -834,7 +849,9 @@ public class SearchActivity extends BaseActivity {
     }
 
     private void cancel() {
-        OkGo.getInstance().cancelTag("search");
+        searchRequests.invalidate();
+        OkGo.getInstance().cancelTag(searchTag);
+        searchTag = new Object();
     }
 
     @Override

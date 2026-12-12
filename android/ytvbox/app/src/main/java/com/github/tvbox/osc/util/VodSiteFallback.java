@@ -9,11 +9,11 @@ import com.github.tvbox.osc.bean.*;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import java.util.*;
 
-/** Bounded sequential fallback within the currently active configuration. */
+/** Tries the original repository before opening the configured alternatives. */
 public final class VodSiteFallback {
     public interface Callback {
         void selected(VodInfo previous, VodInfo next);
-        void exhausted();
+        void exhausted(VodInfo original);
     }
     public static final class Change {
         public final String previousSite, previousId;
@@ -30,7 +30,15 @@ public final class VodSiteFallback {
     private final List<Movie.Video> candidates=new ArrayList<>();
     private final Set<String> tried=new HashSet<>();
     private final Set<String> searched=new HashSet<>();
+    private final LatestRequest repositoryRequest = new LatestRequest();
+    private final List<String> repositoryOrder = new ArrayList<>();
+    private List<SourceBean> sites;
+    private int repositoryIndex;
+    private int siteAttempts;
+    private int siteSearches;
+    private String activeRepository;
     private String searchingSite;
+    private VodInfo original;
     private final Observer<AbsXml> observer=this::onDetail;
     private final Runnable timeout;
     private VodInfo from;
@@ -65,10 +73,19 @@ public final class VodSiteFallback {
     }
     public void cancel() {
         handler.removeCallbacks(timeout);
+        repositoryRequest.invalidate();
         if(pending()) { vm.cancelDetail(); vm.cancelCandidateSearch(); }
         callback=null; waiting=null; from=null; searchingSite=null;
     }
-    public void reset() { cancel(); tried.clear(); searched.clear(); episode=null; }
+    public void reset() {
+        cancel();
+        tried.clear();
+        searched.clear();
+        repositoryOrder.clear();
+        sites = null;
+        episode = null;
+        original = null;
+    }
     public void close() {
         cancel();
         if(attached) { vm.detailResult.removeObserver(observer); attached=false; }
@@ -78,49 +95,92 @@ public final class VodSiteFallback {
         if(current==null || current.seriesMap==null || identity==null) return false;
         String key=SiteMatch.episodeKey(work(current),labels(current.seriesMap.get(current.playFlag)),current.getplayIndex());
         if(key==null || !SiteMatch.sameWork(identity,work(current))) return false;
-        if(!key.equals(episode)) { tried.clear(); searched.clear(); episode=key; }
-        tried.add(current.sourceKey);
-        from=current; callback=cb;
-        if(!requestNext()) { cancel(); return false; }
+        ApiConfig config = ApiConfig.get();
+        if (!key.equals(episode)) {
+            reset();
+            episode = key;
+            original = (VodInfo) current.clone();
+            activeRepository = config.repositoryOf(current.sourceKey);
+            repositoryOrder.add(activeRepository);
+            if (!activeRepository.isEmpty()) repositoryOrder.add("");
+            for (String id : config.repositories().ids()) {
+                if (!repositoryOrder.contains(id)) repositoryOrder.add(id);
+            }
+            repositoryIndex = 0;
+            siteAttempts = 0;
+            siteSearches = 0;
+            sites = config.forSource(current.sourceKey).getSourceBeanList();
+        }
+        if (tried.add(current.sourceKey)) siteAttempts++;
+        from = current;
+        callback = cb;
+        if (requestNext()) return true;
+        VodInfo restore = original;
+        cancel();
+        if (restore == null || (Objects.equals(restore.sourceKey, current.sourceKey)
+                && Objects.equals(restore.id, current.id))) return false;
+        handler.post(() -> cb.exhausted(restore));
         return true;
     }
+
     private boolean requestNext() {
-        if(tried.size()>=4) return false;
-        Map<String,String> enabled=SearchHelper.getSourcesForSearch();
+        if (sites != null && siteAttempts < 4 && requestSite()) return true;
+        if (repositoryIndex + 1 >= repositoryOrder.size()) return false;
+        activeRepository = repositoryOrder.get(++repositoryIndex);
+        siteAttempts = 0;
+        siteSearches = 0;
+        if (activeRepository.isEmpty()) {
+            sites = ApiConfig.get().getSourceBeanList();
+            return requestNext();
+        }
+        sites = null;
+        long request = repositoryRequest.begin();
+        ApiConfig.get().repositories().load(activeRepository, result -> {
+            if (!pending() || !repositoryRequest.isCurrent(request)) return;
+            sites = result;
+            advance();
+        });
+        return true;
+    }
+
+    private boolean requestSite() {
+        ApiConfig config = ApiConfig.get();
+        Map<String,String> enabled = activeRepository.isEmpty() ? SearchHelper.getSourcesForSearch() : null;
         for(Movie.Video ref:candidates) {
             if(ref==null || ref.sourceKey==null || ref.id==null || ref.id.isEmpty()
-                    || ref.id.startsWith("push://") || tried.contains(ref.sourceKey)) continue;
+                    || ref.id.startsWith("push://") || tried.contains(ref.sourceKey)
+                    || !activeRepository.equals(config.repositoryOf(ref.sourceKey))) continue;
             SourceBean site=ApiConfig.get().getSource(ref.sourceKey);
             if(site==null || !site.isChangeable() || (enabled!=null && !enabled.containsKey(ref.sourceKey))) continue;
             int type=site.getType();
             if(type!=0 && type!=1 && type!=3 && type!=4) continue;
-            tried.add(ref.sourceKey); waiting=ref;
+            tried.add(ref.sourceKey); siteAttempts++; waiting=ref;
             try {
                 handler.postDelayed(timeout,18000);
                 vm.getDetail(ref.sourceKey,ref.id,true);
                 return true;
             } catch(RuntimeException ex) {
                 handler.removeCallbacks(timeout); vm.cancelDetail(); waiting=null;
-                if(tried.size()>=4) return false;
+                if(siteAttempts>=4) return false;
             }
         }
         return discoverNext(enabled);
     }
 
     private boolean discoverNext(Map<String,String> enabled) {
-        if(searched.size()>=4 || tried.size()>=4) return false;
-        for(SourceBean site:ApiConfig.get().getSourceBeanList()) {
+        if(siteSearches>=4 || siteAttempts>=4) return false;
+        for(SourceBean site:sites) {
             if(site==null || !site.isSearchable() || !site.isQuickSearch() || !site.isChangeable()) continue;
             String key=site.getKey();
             if(key==null || tried.contains(key) || searched.contains(key) || (enabled!=null && !enabled.containsKey(key))) continue;
-            searched.add(key); searchingSite=key;
+            searched.add(key); siteSearches++; searchingSite=key;
             try {
                 handler.postDelayed(timeout,15000);
                 vm.searchCandidate(key,identity.title,data->onSearch(key,data));
                 return true;
             } catch(RuntimeException ex) {
                 handler.removeCallbacks(timeout); vm.cancelCandidateSearch(); searchingSite=null;
-                if(searched.size()>=4) return false;
+                if(siteSearches>=4) return false;
             }
         }
         return false;
@@ -146,7 +206,7 @@ public final class VodSiteFallback {
         waiting=null;
         if(requestNext()) return;
         Callback cb=callback; cancel();
-        if(cb!=null) cb.exhausted();
+        if(cb!=null) cb.exhausted(original);
     }
     private void onDetail(AbsXml data) {
         if(!pending() || waiting==null) return;

@@ -486,7 +486,7 @@ public class SourceViewModel extends ViewModel {
             spThreadPool.execute(waitResponse);
         } else if (type == 0 || type == 1) {
             OkGo.<String>get(sourceBean.getApi())
-                    .tag("detail")
+                    .tag(detailTag)
                     .params("ac", sourceBean.getType() == 0 ? "videolist" : "detail")
                     .params("ids", TextUtils.join(",", ids))
                     .execute(new AbsCallback<String>() {
@@ -548,7 +548,12 @@ public class SourceViewModel extends ViewModel {
         }
     }
 
-    public void cancelDetail() { detailGeneration.invalidate(); }
+    private final Object detailTag = new Object();
+
+    public void cancelDetail() {
+        detailGeneration.invalidate();
+        OkGo.getInstance().cancelTag(detailTag);
+    }
 
     public void getDetail(String sourceKey, String urlid) {
         getDetail(sourceKey, urlid, false);
@@ -624,7 +629,7 @@ public class SourceViewModel extends ViewModel {
             String extend=sourceBean.getExt();
             extend=getFixUrl(extend);
             OkGo.<String>get(sourceBean.getApi())
-                    .tag("detail")
+                    .tag(detailTag)
                     .params("ac", type == 0 ? "videolist" : "detail")
                     .params("ids", id)
                     .params("extend", extend)
@@ -749,57 +754,67 @@ public class SourceViewModel extends ViewModel {
 
     public interface CandidateSearchCallback { void complete(AbsXml result); }
     private final LatestRequest candidateSearchGeneration = new LatestRequest();
+    private final Object candidateSearchTag = new Object();
 
-    public void cancelCandidateSearch() { candidateSearchGeneration.invalidate(); }
-
-    private void publishCandidateSearch(long generation, AbsXml result, CandidateSearchCallback callback) {
-        App.post(() -> candidateSearchGeneration.commit(generation, () -> callback.complete(result)));
+    public void cancelCandidateSearch() {
+        candidateSearchGeneration.invalidate();
+        OkGo.getInstance().cancelTag(candidateSearchTag);
     }
 
-    /** Original source search protocol, without publishing to the UI's manual search bus. */
     public void searchCandidate(String sourceKey, String title, CandidateSearchCallback callback) {
         final long generation = candidateSearchGeneration.begin();
         SourceBean site = ApiConfig.get().getSource(sourceKey);
-        if (site == null || !site.isSearchable() || !site.isQuickSearch() || !site.isChangeable()) {
-            publishCandidateSearch(generation,null,callback); return;
+        CandidateSearchCallback gated = data -> candidateSearchGeneration.commit(generation, () -> callback.complete(data));
+        if (site == null || !site.isQuickSearch() || !site.isChangeable()) {
+            App.post(() -> gated.complete(null));
+            return;
         }
+        spThreadPool.execute(() -> {
+            if (candidateSearchGeneration.isCurrent(generation)) {
+                searchVod(site, title, true, candidateSearchTag, gated);
+            }
+        });
+    }
+
+    /** The same source protocol serves both manual search and automatic candidate discovery. */
+    public void searchVod(SourceBean site, String title, boolean quick, Object tag,
+                          CandidateSearchCallback callback) {
         int type = site.getType();
-        if (type == 3) {
-            spThreadPool.execute(() -> {
-                if (!candidateSearchGeneration.isCurrent(generation)) return;
-                ExecutorService executor = Executors.newSingleThreadExecutor();
-                Future<String> future = null;
-                AbsXml data = null;
-                try {
-                    future = executor.submit(() -> ApiConfig.get().getCSP(site).searchContent(title,true));
-                    data = json(null,future.get(12,TimeUnit.SECONDS),site.getKey());
-                } catch (Exception ignored) {
-                } finally {
-                    if (future != null && !future.isDone()) future.cancel(true);
-                    executor.shutdownNow();
-                    publishCandidateSearch(generation,data,callback);
-                }
-            });
+        if (!site.isSearchable()) {
+            App.post(() -> callback.complete(null));
+        } else if (type == 3) {
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            Future<String> future = executor.submit(() -> ApiConfig.get().getCSP(site).searchContent(title, quick));
+            AbsXml data = null;
+            try {
+                data = json(null, future.get(12, TimeUnit.SECONDS), site.getKey());
+            } catch (Exception ignored) {
+            } finally {
+                if (!future.isDone()) future.cancel(true);
+                executor.shutdownNow();
+            }
+            AbsXml result = data;
+            App.post(() -> callback.complete(result));
         } else if (type == 0 || type == 1 || type == 4) {
-            OkGo.<String>get(site.getApi()).params("wd",title)
+            OkGo.<String>get(site.getApi()).params("wd", title)
                     .params(type == 0 ? null : "ac", type == 0 ? null : "detail")
-                    .params(type == 4 ? "quick" : null,type == 4 ? "true" : null)
-                    .tag("tvx_candidate_search")
+                    .params(type == 4 ? "quick" : null, type == 4 ? Boolean.toString(quick) : null)
+                    .tag(tag)
                     .execute(new AbsCallback<String>() {
                         @Override public String convertResponse(okhttp3.Response response) throws Throwable {
                             return response.body() == null ? "" : response.body().string();
                         }
                         @Override public void onSuccess(Response<String> response) {
-                            if (!candidateSearchGeneration.isCurrent(generation)) return;
-                            AbsXml data = type == 0 ? xml(null,response.body(),site.getKey()) : json(null,response.body(),site.getKey());
-                            publishCandidateSearch(generation,data,callback);
+                            AbsXml data = type == 0 ? xml(null, response.body(), site.getKey())
+                                    : json(null, response.body(), site.getKey());
+                            callback.complete(data);
                         }
                         @Override public void onError(Response<String> response) {
-                            publishCandidateSearch(generation,null,callback);
+                            callback.complete(null);
                         }
                     });
         } else {
-            publishCandidateSearch(generation,null,callback);
+            App.post(() -> callback.complete(null));
         }
     }
 
@@ -891,6 +906,11 @@ public class SourceViewModel extends ViewModel {
         App.post(() -> playGeneration.commit(generation, () -> playResult.setValue(result)));
     }
 
+    public void cancelPlay() {
+        playGeneration.invalidate();
+        closeExecutor(threadPoolGetPlay);
+    }
+
     public void getPlay(String sourceKey, String playFlag, String progressKey, String url, String subtitleKey) {
         final long generation = playGeneration.begin();
         if (threadPoolGetPlay != null) threadPoolGetPlay.shutdownNow();
@@ -899,11 +919,12 @@ public class SourceViewModel extends ViewModel {
         Callable<JSONObject> callable = () -> {
             if (Thread.currentThread().isInterrupted()) return null;
             SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
+            if (sourceBean == null) return null;
             int type = sourceBean.getType();
             JSONObject result = null;
             if (type == 3) {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
-                String json = sp.playerContent(playFlag, url, ApiConfig.get().getVipParseFlags());
+                String json = sp.playerContent(playFlag, url, ApiConfig.get().forSource(sourceKey).getVipParseFlags());
                 result = new JSONObject(json);
             } else if (type == 0 || type == 1) {
                 result = new JSONObject();
@@ -916,9 +937,10 @@ public class SourceViewModel extends ViewModel {
             } else if (type == 4) {
                 String extend=sourceBean.getExt();
                 extend=getFixUrl(extend);
-                okhttp3.Response response = OkGo.<String>get(sourceBean.getApi()).params("play", url).params("flag", playFlag).params("extend", extend).tag("play").execute();
-                String json = response.body().string();
-                result = new JSONObject(json);
+                try (okhttp3.Response response = OkGo.<String>get(sourceBean.getApi()).params("play", url)
+                        .params("flag", playFlag).params("extend", extend).tag("play").execute()) {
+                    if (response.isSuccessful() && response.body() != null) result = new JSONObject(response.body().string());
+                }
             }
             if (result != null) {
                 result.put("key", url);
@@ -1153,7 +1175,7 @@ public class SourceViewModel extends ViewModel {
                                         }
                                         if (sb.getType() == 4) {
                                             OkGo.<String>get(sb.getApi())
-                                                    .tag("detail")
+                                                    .tag(detailTag)
                                                     .params("ac", "detail")
                                                     .params("ids", finalPushUrl)
                                                     .execute(new AbsCallback<String>() {

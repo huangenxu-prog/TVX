@@ -25,7 +25,9 @@ public final class SearchGroups<T> {
         return a.isEmpty() || b.isEmpty() || a.equals(b);
     }
     private static boolean compatible(Entry<?> a, Entry<?> b) {
-        return !a.title.isEmpty() && a.title.equals(b.title) && a.year > 0 && a.year == b.year
+        boolean sharedCredit = (!a.actor.isEmpty() && a.actor.equals(b.actor))
+                || (!a.director.isEmpty() && a.director.equals(b.director));
+        return sharedCredit && !a.title.isEmpty() && a.title.equals(b.title) && a.year > 0 && a.year == b.year
                 && !a.type.isEmpty() && a.type.equals(b.type)
                 && agrees(a.actor,b.actor) && agrees(a.director,b.director)
                 && agrees(a.area,b.area) && agrees(a.language,b.language);

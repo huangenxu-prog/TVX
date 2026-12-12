@@ -1303,6 +1303,7 @@ public class DetailActivity extends BaseActivity {
         if (fullWindows) {
             if (playFragment.onBackPressed())
                 return;
+            playFragment.cancelPendingFallback();
             playFragment.getVodController().mProgressTop.setVisibility(View.INVISIBLE);
             toggleFullPreview();
             mGridView.requestFocus();
@@ -1313,6 +1314,7 @@ public class DetailActivity extends BaseActivity {
                 return;
             }
         } else if (showPreview && playFragment != null) {
+            playFragment.cancelAutomaticPlayback();
             playFragment.setPlayTitle(false);
             playFragment.mVideoView.release();
         }

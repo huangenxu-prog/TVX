@@ -25,7 +25,12 @@ import okhttp3.Response;
 
 public class JsLoader {
     private static final ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, Class<?>> classes = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Class<?>> classes = new ConcurrentHashMap<>();
+    private final String namespace;
+
+    public JsLoader() { this(""); }
+
+    public JsLoader(String namespace) { this.namespace = namespace; }
     //当前的Js爬虫key
     private volatile String recentKey = "";
 
@@ -36,7 +41,14 @@ public class JsLoader {
         }
     }
     public void clear() {
-        spiders.clear();
+        for (Map.Entry<String, Spider> entry : spiders.entrySet()) {
+            boolean owned = namespace.isEmpty() ? !entry.getKey().startsWith("tvx@")
+                    : entry.getKey().startsWith(namespace + ":");
+            if (owned && spiders.remove(entry.getKey(), entry.getValue())) {
+                entry.getValue().cancelByTag();
+                entry.getValue().destroy();
+            }
+        }
         classes.clear();
     }
 
@@ -132,7 +144,7 @@ public class JsLoader {
         if (!jar.isEmpty()) {
             String[] urls = jar.split(";md5;");
             String jarUrl = urls[0];
-            String jarKey = MD5.string2MD5(jarUrl);
+            String jarKey = MD5.string2MD5(jarUrl + namespace + ":js");
             String jarMd5 = urls.length > 1 ? urls[1].trim() : "";
             classLoader = loadJarInternal(jarUrl, jarMd5, jarKey);
         }
@@ -151,7 +163,8 @@ public class JsLoader {
 
     public Object[] proxyInvoke(Map<String, String> params) {
         try {
-            Spider proxyFun = spiders.get(recentKey);
+            String key = params.get("siteKey");
+            Spider proxyFun = spiders.get(key == null || key.isEmpty() ? recentKey : key);
             if (proxyFun != null) {
                 return proxyFun.proxyLocal(params);
             }

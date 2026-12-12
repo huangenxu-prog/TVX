@@ -503,6 +503,10 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
         return 0;
     }
 
+    public long getLastPlaybackPosition() {
+        return isInPlaybackState() ? getCurrentPosition() : mCurrentPosition;
+    }
+
     /**
      * 调整播放进度
      */
@@ -559,7 +563,9 @@ public class BaseVideoView<P extends AbstractPlayer> extends FrameLayout
             mAudioFocusHelper.requestFocus();
         }
         if (mCurrentPosition > 0) {
-            seekTo(mCurrentPosition);
+            long duration = getDuration();
+            if (duration <= 0 || mCurrentPosition < duration) seekTo(mCurrentPosition);
+            else mCurrentPosition = 0;
         }
     }
 

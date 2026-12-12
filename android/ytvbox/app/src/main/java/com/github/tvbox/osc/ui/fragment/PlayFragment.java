@@ -261,6 +261,11 @@ public class PlayFragment extends BaseLazyFragment {
                     e.printStackTrace();
                 }
                 long skip = st * 1000L;
+                if (automaticResume > 0) {
+                    long resume = automaticResume;
+                    automaticResume = 0;
+                    return resume;
+                }
                 if (CacheManager.getCache(MD5.string2MD5(url)) == null) {
                     return skip;
                 }
@@ -271,6 +276,14 @@ public class PlayFragment extends BaseLazyFragment {
             }
         };
         mVideoView.setProgressManager(progressManager);
+        mVideoView.addOnStateChangeListener(new MyVideoView.SimpleOnStateChangeListener() {
+            @Override public void onPlayStateChanged(int state) {
+                if (state == MyVideoView.STATE_PREPARED || state == MyVideoView.STATE_PLAYING
+                        || state == MyVideoView.STATE_PAUSED || state == MyVideoView.STATE_PLAYBACK_COMPLETED) {
+                    mHandler.removeCallbacks(startupTimeout);
+                }
+            }
+        });
         mController.setListener(new VodController.VodControlListener() {
 
             @Override
@@ -326,6 +339,9 @@ public class PlayFragment extends BaseLazyFragment {
             @Override
             public void replay(boolean replay) {
                 autoRetryCount = 0;
+                automaticResume = 0;
+                if (siteFallback != null) siteFallback.reset();
+                lineFallback.reset();
                 play(replay);
             }
 
@@ -644,27 +660,17 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void errorWithRetry(String err, boolean finish) {
-        if (siteFallback != null && siteFallback.pending()) return;
-        if (!autoRetry()) {
-            final VodInfo failed = mVodInfo;
-            final String failedFlag = failed == null ? null : failed.playFlag;
-            final int failedIndex = failed == null ? -1 : failed.getplayIndex();
-            if (!isAdded()) return;
-            requireActivity().runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    if (failed != mVodInfo || (failed != null &&
-                            (!java.util.Objects.equals(failedFlag, failed.playFlag) || failedIndex != failed.getplayIndex()))) return;
-                    if (tryAutomaticLine()) return;
-                    if (tryAutomaticSite(err, finish)) return;
-                    if (finish) {
-                        Toast.makeText(mContext, err, Toast.LENGTH_SHORT).show();
-                    } else {
-                        setTip(err, false, true);
-                    }
-                }
-            });
-        }
+        long attempt = playAttempt;
+        mHandler.post(() -> {
+            if (attempt != playAttempt || !acceptsPlayback()
+                    || mVideoView.getCurrentPlayState() == MyVideoView.STATE_PAUSED
+                    || (siteFallback != null && siteFallback.pending())) return;
+            mHandler.removeCallbacks(startupTimeout);
+            mHandler.removeMessages(300);
+            captureResumePosition();
+            if (autoRetry() || tryAutomaticLine() || tryAutomaticSite(err, finish)) return;
+            setTip(err, false, true);
+        });
     }
 
     private boolean yxdm(String url, Map<String, String> headers) {
@@ -692,6 +698,11 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void playUrl(String url, HashMap<String, String> headers) {
+        if (url == null || url.trim().isEmpty()) {
+            errorWithRetry("播放地址为空", false);
+            return;
+        }
+        long attempt = playAttempt;
         if (!Hawk.get(HawkConfig.VIDEO_PURIFY, true)) {
             startPlayUrl(url, headers);
             return;
@@ -700,8 +711,8 @@ public class PlayFragment extends BaseLazyFragment {
             startPlayUrl(url, headers);
             return;
         }
-        OkGo.getInstance().cancelTag("m3u8-1");
-        OkGo.getInstance().cancelTag("m3u8-2");
+        OkGo.getInstance().cancelTag(playlistTag);
+        OkGo.getInstance().cancelTag(playlistRedirectTag);
         //remove ads in m3u8
         HttpHeaders hheaders = new HttpHeaders();
         if (headers != null) {
@@ -712,11 +723,12 @@ public class PlayFragment extends BaseLazyFragment {
 
 
         OkGo.<String>get(url)
-                .tag("m3u8-1")
+                .tag(playlistTag)
                 .headers(hheaders)
                 .execute(new AbsCallback<String>() {
                     @Override
                     public void onSuccess(Response<String> response) {
+                        if (attempt != playAttempt || !acceptsPlayback()) return;
                         String content = response.body();
                         if (!content.startsWith("#EXTM3U")) {
                             startPlayUrl(url, headers);
@@ -765,11 +777,12 @@ public class PlayFragment extends BaseLazyFragment {
                         }
                         final String finalforwardurl = forwardurl;
                         OkGo.<String>get(forwardurl)
-                                .tag("m3u8-2")
+                                .tag(playlistRedirectTag)
                                 .headers(hheaders)
                                 .execute(new AbsCallback<String>() {
                                     @Override
                                     public void onSuccess(Response<String> response) {
+                                        if (attempt != playAttempt || !acceptsPlayback()) return;
                                         String content = response.body();
                                         int ilast = finalforwardurl.lastIndexOf('/');
                                         RemoteServer.m3u8Content = M3U8.purify(finalforwardurl.substring(0, ilast + 1), content);
@@ -789,6 +802,7 @@ public class PlayFragment extends BaseLazyFragment {
 
                                     @Override
                                     public void onError(Response<String> response) {
+                                        if (attempt != playAttempt || !acceptsPlayback()) return;
                                         super.onError(response);
                                         startPlayUrl(url, headers);
                                     }
@@ -802,6 +816,7 @@ public class PlayFragment extends BaseLazyFragment {
 
                     @Override
                     public void onError(Response<String> response) {
+                        if (attempt != playAttempt || !acceptsPlayback()) return;
                         super.onError(response);
                         startPlayUrl(url, headers);
                     }
@@ -811,9 +826,11 @@ public class PlayFragment extends BaseLazyFragment {
     void startPlayUrl(String url, HashMap<String, String> headers) {
         if (!isAdded()) return;
         final String finalUrl = url;
+        final long attempt = playAttempt;
         requireActivity().runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (attempt != playAttempt || !acceptsPlayback()) return;
                 stopParse();
                 if (mVideoView != null) {
                     mVideoView.release();
@@ -825,6 +842,7 @@ public class PlayFragment extends BaseLazyFragment {
                             // takagen99: Check for External Player
                             extPlay = false;
                             if (playerType >= 10) {
+                                mHandler.removeCallbacks(startupTimeout);
                                 VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.playIndex);
                                 String playTitle = mVodInfo.name + " : " + vs.name;
                                 setTip("调用外部播放器" + PlayerHelper.getPlayerName(playerType) + "进行播放", true, false);
@@ -868,6 +886,7 @@ public class PlayFragment extends BaseLazyFragment {
                         } else {
                             mVideoView.setUrl(url);
                         }
+                        armStartupTimeout();
                         mVideoView.start();
                         mController.resetSpeed();
                     }
@@ -967,7 +986,7 @@ public class PlayFragment extends BaseLazyFragment {
     private final Observer<JSONObject> mObserverPlayResult= new Observer<JSONObject>() {
         @Override
         public void onChanged(JSONObject info) {
-            if (siteFallback != null && siteFallback.pending()) return;
+            if (!acceptsPlayback() || (siteFallback != null && siteFallback.pending())) return;
             if (info != null) {
                 try {
                     progressKey = info.optString("proKey", null);
@@ -1037,7 +1056,7 @@ public class PlayFragment extends BaseLazyFragment {
                         }
                     }
                     if (parse || jx) {
-                        boolean userJxList = (playUrl.isEmpty() && ApiConfig.get().getVipParseFlags().contains(flag)) || jx;
+                        boolean userJxList = (playUrl.isEmpty() && ApiConfig.get().forSource(sourceKey).getVipParseFlags().contains(flag)) || jx;
                         initParse(flag, userJxList, playUrl, url);
                     } else {
                         mController.showParse(false);
@@ -1072,8 +1091,10 @@ public class PlayFragment extends BaseLazyFragment {
         mVodInfo = (VodInfo) bundle.getSerializable("VodInfo");
         sourceKey = bundle.getString("sourceKey");
         sourceBean = ApiConfig.get().getSource(sourceKey);
+        automaticResume = 0;
         if (siteFallback != null) siteFallback.configure(bundle,mVodInfo);
         initPlayerCfg();
+        automaticResume = 0;
         play(false);
     }
 
@@ -1130,6 +1151,15 @@ public class PlayFragment extends BaseLazyFragment {
         return mController.onBackPressed();
     }
 
+    public void cancelPendingFallback() {
+        if (siteFallback != null && siteFallback.pending()) cancelPlayback();
+    }
+
+    public void cancelAutomaticPlayback() {
+        playbackClosed = true;
+        cancelPlayback();
+    }
+
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event != null) {
             return mController.onKeyEvent(event);
@@ -1143,6 +1173,8 @@ public class PlayFragment extends BaseLazyFragment {
     @Override
     public void onPause() {
         super.onPause();
+        foreground = false;
+        mHandler.removeCallbacks(startupTimeout);
         if (mVideoView != null) {
             getVodController().mProgressTop.setAlpha(0);
             mVideoView.pause();
@@ -1152,6 +1184,7 @@ public class PlayFragment extends BaseLazyFragment {
     @Override
     public void onResume() {
         super.onResume();
+        foreground = true;
         if (mVideoView != null) {
             getVodController().mProgressTop.setAlpha(1);
             mVideoView.resume();
@@ -1161,6 +1194,7 @@ public class PlayFragment extends BaseLazyFragment {
     @Override
     public void onHiddenChanged(boolean hidden) {
         if (hidden) {
+            cancelAutomaticPlayback();
             if (mVideoView != null) {
                 mVideoView.pause();
             }
@@ -1175,6 +1209,7 @@ public class PlayFragment extends BaseLazyFragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        cancelAutomaticPlayback();
         if(executorService!=null){
             executorService.shutdownNow();
             executorService = null;
@@ -1228,6 +1263,7 @@ public class PlayFragment extends BaseLazyFragment {
         mVodInfo.playIndex++;
         mVodInfo.playGroup += mVodInfo.playIndex / mVodInfo.playGroupCount;
         mVodInfo.playIndex = mVodInfo.playIndex %  mVodInfo.playGroupCount;
+        automaticResume = 0;
         play(false);
     }
 
@@ -1254,39 +1290,88 @@ public class PlayFragment extends BaseLazyFragment {
         }else{
             mVodInfo.playIndex--;
         }
+        automaticResume = 0;
         play(false);
     }
 
     private com.github.tvbox.osc.util.VodSiteFallback siteFallback;
+    private volatile long playAttempt;
+    private volatile long parseAttempt;
+    private final Object parseTag = new Object();
+    private final Object playlistTag = new Object();
+    private final Object playlistRedirectTag = new Object();
+    private boolean foreground = true;
+    private boolean playbackClosed;
+    private long automaticResume;
+    private long activeDeadlineAttempt;
+    private final Runnable startupTimeout = () -> {
+        if (activeDeadlineAttempt == playAttempt) errorWithRetry("播放启动超时", false);
+    };
+
+    private boolean acceptsPlayback() {
+        return foreground && !playbackClosed && mVideoView != null && !(!isAdded() || isHidden());
+    }
+
+    private void cancelPlayback() {
+        playAttempt++;
+        mHandler.removeCallbacks(startupTimeout);
+        mHandler.removeMessages(300);
+        if (siteFallback != null) siteFallback.cancel();
+        if (sourceViewModel != null) sourceViewModel.cancelPlay();
+        stopParse();
+        OkGo.getInstance().cancelTag(playlistTag);
+        OkGo.getInstance().cancelTag(playlistRedirectTag);
+    }
+
+    private void armStartupTimeout() {
+        mHandler.removeCallbacks(startupTimeout);
+        activeDeadlineAttempt = playAttempt;
+        mHandler.postDelayed(startupTimeout, 35000);
+    }
+
+    private void captureResumePosition() {
+        long position = mVideoView.getLastPlaybackPosition();
+        if (position > 0) automaticResume = position;
+    }
+
+    private void selectFallback(VodInfo previous, VodInfo next, SourceBean replacement) {
+        mVodInfo = next;
+        sourceKey = next.sourceKey;
+        sourceBean = replacement;
+        autoRetryCount = 0;
+        lineFallback.reset();
+        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_VOD_SITE_FALLBACK,
+                new com.github.tvbox.osc.util.VodSiteFallback.Change(previous, next)));
+        initPlayerCfg();
+    }
 
     private boolean tryAutomaticSite(String err, boolean finish) {
         if (siteFallback == null || sourceBean == null || !sourceBean.isChangeable() || mVideoView == null || !isAdded()) return false;
+        long attempt = playAttempt;
         boolean started = siteFallback.start(mVodInfo, new com.github.tvbox.osc.util.VodSiteFallback.Callback() {
             @Override public void selected(VodInfo previous, VodInfo next) {
-                if (mVodInfo != previous || mVideoView == null || !isAdded()) return;
+                if (attempt != playAttempt || mVodInfo != previous || !acceptsPlayback()) return;
                 SourceBean replacement = ApiConfig.get().getSource(next.sourceKey);
-                if (replacement == null) { exhausted(); return; }
-                mVodInfo = next;
-                sourceKey = next.sourceKey;
-                sourceBean = replacement;
-                autoRetryCount = 0;
-                lineFallback.reset();
-                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_VOD_SITE_FALLBACK,
-                        new com.github.tvbox.osc.util.VodSiteFallback.Change(previous,next)));
-                initPlayerCfg();
+                if (replacement == null) { exhausted(previous); return; }
+                selectFallback(previous, next, replacement);
                 play(false);
             }
-            @Override public void exhausted() {
-                if (mVideoView == null || !isAdded()) return;
-                if (finish) {
-                    Toast.makeText(mContext, err, Toast.LENGTH_SHORT).show();
-                    
-                } else setTip(err, false, true);
+
+            @Override public void exhausted(VodInfo original) {
+                if (attempt != playAttempt || !acceptsPlayback()) return;
+                if (original != null && !java.util.Objects.equals(original.sourceKey, sourceKey)) {
+                    SourceBean previous = ApiConfig.get().getSource(original.sourceKey);
+                    if (previous != null) selectFallback(mVodInfo, original, previous);
+                }
+                setTip(err, false, true);
             }
         });
         if (started) {
+            sourceViewModel.cancelPlay();
             stopParse();
-            if (mVideoView != null) mVideoView.release();
+            OkGo.getInstance().cancelTag(playlistTag);
+            OkGo.getInstance().cancelTag(playlistRedirectTag);
+            mVideoView.release();
             setTip("正在查找同集备用片源", true, false);
         }
         return started;
@@ -1307,7 +1392,6 @@ public class PlayFragment extends BaseLazyFragment {
     private int autoRetryCount = 0;
 
     boolean autoRetry() {
-        switchPlayer();
         if (loadFoundVideoUrls != null && loadFoundVideoUrls.size() > 0) {
             autoRetryFromLoadFoundVideoUrls();
             return true;
@@ -1319,18 +1403,6 @@ public class PlayFragment extends BaseLazyFragment {
         } else {
             autoRetryCount = 0;
             return false;
-        }
-    }
-
-    void switchPlayer() {
-        try {
-            int playerType = mVodPlayerCfg.getInt("pl") == 1 ? 2 : 1;
-            mVodPlayerCfg.put("pl", playerType);
-            mController.setPlayerConfig(mVodPlayerCfg);
-            mVodInfo.playerCfg = mVodPlayerCfg.toString();
-            EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH, mVodPlayerCfg));
-        } catch (Exception e) {
-            e.printStackTrace();
         }
     }
 
@@ -1369,7 +1441,6 @@ public class PlayFragment extends BaseLazyFragment {
         RemoteServer.vodName = mVodInfo.name;
         RemoteServer.artist = vs.name;
 
-        stopParse();
         initParseLoadFound();
         if (mVideoView != null) mVideoView.release();
         subtitleCacheKey = mVodInfo.sourceKey + "-" + mVodInfo.id + "-" + mVodInfo.playFlag + "-" + mVodInfo.getplayIndex() + "-" + vs.name + "-subt";
@@ -1392,6 +1463,7 @@ public class PlayFragment extends BaseLazyFragment {
         if (Thunder.play(vs.url, new Thunder.ThunderCallback() {
             @Override
             public void status(int code, String info) {
+                if (attempt != playAttempt) return;
                 if (code < 0) {
                     setTip(info, false, true);
                 } else {
@@ -1405,7 +1477,7 @@ public class PlayFragment extends BaseLazyFragment {
 
             @Override
             public void play(String url) {
-                playUrl(url, null);
+                if (attempt == playAttempt) playUrl(url, null);
             }
         })) {
             mController.showParse(false);
@@ -1428,7 +1500,7 @@ public class PlayFragment extends BaseLazyFragment {
         ParseBean parseBean = null;
         mController.showParse(useParse);
         if (useParse) {
-            parseBean = ApiConfig.get().getDefaultParse();
+            parseBean = ApiConfig.get().forSource(sourceKey).getDefaultParse();
         } else {
             if (playUrl.startsWith("json:")) {
                 parseBean = new ParseBean();
@@ -1436,7 +1508,7 @@ public class PlayFragment extends BaseLazyFragment {
                 parseBean.setUrl(playUrl.substring(5));
             } else if (playUrl.startsWith("parse:")) {
                 String parseRedirect = playUrl.substring(6);
-                for (ParseBean pb : ApiConfig.get().getParseBeanList()) {
+                for (ParseBean pb : ApiConfig.get().forSource(sourceKey).getParseBeanList()) {
                     if (pb.getName().equals(parseRedirect)) {
                         parseBean = pb;
                         break;
@@ -1449,7 +1521,8 @@ public class PlayFragment extends BaseLazyFragment {
                 parseBean.setUrl(playUrl);
             }
         }
-        doParse(parseBean);
+        if (parseBean == null) errorWithRetry("没有可用解析线路", false);
+        else doParse(parseBean);
     }
 
     JSONObject jsonParse(String input, String json) throws JSONException {
@@ -1483,12 +1556,13 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void stopParse() {
+        parseAttempt++;
         mHandler.removeMessages(100);
         stopLoadWebView(false);
-        OkGo.getInstance().cancelTag("json_jx");
+        OkGo.getInstance().cancelTag(parseTag);
         if (parseThreadPool != null) {
             try {
-                parseThreadPool.shutdown();
+                parseThreadPool.shutdownNow();
                 parseThreadPool = null;
             } catch (Throwable th) {
                 th.printStackTrace();
@@ -1500,6 +1574,7 @@ public class PlayFragment extends BaseLazyFragment {
 
     private void doParse(ParseBean pb) {
         stopParse();
+        long request = parseAttempt;
         initParseLoadFound();
         if (pb.getType() == 4) {
             parseMix(pb,true);
@@ -1549,7 +1624,7 @@ public class PlayFragment extends BaseLazyFragment {
                 e.printStackTrace();
             }
             OkGo.<String>get(pb.getUrl() + encodeUrl(webUrl))
-                    .tag("json_jx")
+                    .tag(parseTag)
                     .headers(reqHeaders)
                     .execute(new AbsCallback<String>() {
                         @Override
@@ -1563,6 +1638,7 @@ public class PlayFragment extends BaseLazyFragment {
 
                         @Override
                         public void onSuccess(Response<String> response) {
+                            if (request != parseAttempt) return;
                             String json = response.body();
                             try {
                                 JSONObject rs = jsonParse(webUrl, json);
@@ -1592,6 +1668,7 @@ public class PlayFragment extends BaseLazyFragment {
 
                         @Override
                         public void onError(Response<String> response) {
+                            if (request != parseAttempt) return;
                             super.onError(response);
                             errorWithRetry("解析错误", false);
 //                            setTip("解析错误", false, true);
@@ -1601,7 +1678,7 @@ public class PlayFragment extends BaseLazyFragment {
             setTip("正在解析播放地址", true, false);
             parseThreadPool = Executors.newSingleThreadExecutor();
             LinkedHashMap<String, String> jxs = new LinkedHashMap<>();
-            for (ParseBean p : ApiConfig.get().getParseBeanList()) {
+            for (ParseBean p : ApiConfig.get().forSource(sourceKey).getParseBeanList()) {
                 if (p.getType() == 1) {
                     jxs.put(p.getName(), p.mixUrl());
                 }
@@ -1609,7 +1686,8 @@ public class PlayFragment extends BaseLazyFragment {
             parseThreadPool.execute(new Runnable() {
                 @Override
                 public void run() {
-                    JSONObject rs = ApiConfig.get().jsonExt(pb.getUrl(), jxs, webUrl);
+                    JSONObject rs = ApiConfig.get().forSource(sourceKey).jsonExt(pb.getUrl(), jxs, webUrl);
+                    if (request != parseAttempt) return;
                     if (rs == null || !rs.has("url") || rs.optString("url").isEmpty()) {
 //                        errorWithRetry("解析错误", false);
                         setTip("解析错误", false, true);
@@ -1654,12 +1732,13 @@ public class PlayFragment extends BaseLazyFragment {
         }
     }
     private void parseMix(ParseBean pb,boolean isSuper){
+        long request = parseAttempt;
         setTip("正在解析播放地址", true, false);
         parseThreadPool = Executors.newSingleThreadExecutor();
         LinkedHashMap<String, HashMap<String, String>> jxs = new LinkedHashMap<>();
         LinkedHashMap<String, String> json_jxs = new LinkedHashMap<>();
         String extendName = "";
-        for (ParseBean p : ApiConfig.get().getParseBeanList()) {
+        for (ParseBean p : ApiConfig.get().forSource(sourceKey).getParseBeanList()) {
             HashMap<String, String> data = new HashMap<String, String>();
             data.put("url", p.getUrl());
             if (p.getUrl().equals(pb.getUrl())) {
@@ -1680,7 +1759,8 @@ public class PlayFragment extends BaseLazyFragment {
                 if(isSuper){
                     //并发执行 嗅探和json
                     JSONObject rs = SuperParse.parse(jxs, parseFlag+"123", webUrl);
-                    if (!rs.has("url") || rs.optString("url").isEmpty()) {
+                    if (request != parseAttempt) return;
+                    if (rs == null || !rs.has("url") || rs.optString("url").isEmpty()) {
                         setTip("解析错误", false, true);
                     } else {
                         if (rs.has("parse") && rs.optInt("parse", 0) == 1) {
@@ -1693,6 +1773,7 @@ public class PlayFragment extends BaseLazyFragment {
                             requireActivity().runOnUiThread(new Runnable() {
                                 @Override
                                 public void run() {
+                                    if (request != parseAttempt) return;
                                     String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
                                     stopParse();
                                     mHandler.removeMessages(100);
@@ -1700,19 +1781,15 @@ public class PlayFragment extends BaseLazyFragment {
                                     loadWebView(mixParseUrl);
                                 }
                             });
-                            parseThreadPool.execute(new Runnable() {
-                                @Override
-                                public void run() {
-                                    JSONObject res = SuperParse.doJsonJx(webUrl);
-                                    rsJsonJX(res, true);
-                                }
-                            });
+                            JSONObject res = SuperParse.doJsonJx(webUrl);
+                            if (request == parseAttempt) rsJsonJX(res, true);
                         } else {
                             rsJsonJX(rs,false);
                         }
                     }
                 }else {
-                    JSONObject rs = ApiConfig.get().jsonExtMix(parseFlag + "111", pb.getUrl(), finalExtendName, jxs, webUrl);
+                    JSONObject rs = ApiConfig.get().forSource(sourceKey).jsonExtMix(parseFlag + "111", pb.getUrl(), finalExtendName, jxs, webUrl);
+                    if (request != parseAttempt) return;
                     if (rs == null || !rs.has("url") || rs.optString("url").isEmpty()) {
 //                        errorWithRetry("解析错误", false);
                         setTip("解析错误", false, true);
@@ -1725,6 +1802,7 @@ public class PlayFragment extends BaseLazyFragment {
                             requireActivity().runOnUiThread(new Runnable() {
                                 @Override
                                 public void run() {
+                                    if (request != parseAttempt) return;
                                     String mixParseUrl = DefaultConfig.checkReplaceProxy(rs.optString("url", ""));
                                     stopParse();
                                     setTip("正在嗅探播放地址", true, false);
