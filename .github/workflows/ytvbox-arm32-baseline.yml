@@ -1,0 +1,32 @@
+name: Y-TVBOX ARM32 baseline
+on:
+  push:
+    branches: [rebuild/ytvbox-preview1]
+    paths:
+      - '.github/workflows/ytvbox-arm32-baseline.yml'
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cf8c0e383fc1f01472effd796a608465df0cd384
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build original ARM32 regular flavor without release signing
+        working-directory: android/ytvbox
+        run: |
+          set -euo pipefail
+          sed -i 's#https://mirrors.cloud.tencent.com/gradle/#https://services.gradle.org/distributions/#' gradle/wrapper/gradle-wrapper.properties
+          bash gradlew --no-daemon :app:assembleArmeabiGenericNormalRegularDebug
+      - name: Record build outputs (not a release)
+        working-directory: android/ytvbox
+        run: |
+          find app/build/outputs/apk -name '*.apk' -print -exec sha256sum {} \;
