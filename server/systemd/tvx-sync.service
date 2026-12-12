@@ -12,8 +12,8 @@ StateDirectory=tvx
 WorkingDirectory=/opt/tvx/server
 Environment=TVX_DB=/var/lib/tvx/catalog.sqlite3
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/usr/bin/python3 /opt/tvx/server/sync.py --cache-dir /var/lib/tvx
-TimeoutStartSec=180
+ExecStart=/usr/bin/python3 /opt/tvx/server/sync.py --verify --cache-dir /var/lib/tvx
+TimeoutStartSec=1800
 MemoryMax=300M
 CPUWeight=20
 Nice=10

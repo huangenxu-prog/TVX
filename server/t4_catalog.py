@@ -62,6 +62,8 @@ def ingest(s,client=None):
             season=str(identity.get("season",""))
             canonical=str(identity.get("id",""))
             key=["canonical",kind,year,season,tvx.normalize(canonical)] if canonical else ["local",source,local_id,kind,year,season]
+            if identity.get("edition"):
+                key.append(tvx.normalize(identity["edition"]))
             item=hashlib.sha256(json.dumps(key,ensure_ascii=False).encode()).hexdigest()[:32]
             episodes=client.episodes(d)
             if not episodes:
@@ -84,8 +86,9 @@ def ingest(s,client=None):
 
 def episodes(item):
     with closing(tvx.connect()) as db:
-        return [r[0] for r in db.execute("""SELECT episode FROM offers WHERE item=?
-            UNION SELECT episode FROM t4_offers WHERE item=? ORDER BY episode""",(item,item))]
+        names = db.execute("SELECT DISTINCT episode FROM admitted WHERE item=? AND mode!='live' ORDER BY episode",(item,))
+        return sorted((r[0] for r in names),key=lambda n: [
+            (0,int(x)) if x.isdecimal() and len(x)<16 else (1,x.casefold()) for x in re.split(r'(\d+)',n)])
 
 def resolve(item,episode=None,sources=None,client_factory=provider_client):
     sources=source_config() if sources is None else sources

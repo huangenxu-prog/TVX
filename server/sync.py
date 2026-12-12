@@ -15,11 +15,19 @@ def refresh_one(s,cache_dir):
     source=s["id"]
     if s.get("authorized") is not True:
         raise ValueError("operator must confirm authorization")
+    if kind=="m3u":
+        import live
+        return live.ingest(s)
     if kind=="blender":
         if source!="blender_official":
             raise ValueError("unexpected Blender source ID")
-        config,mode=github_config.cached(openfilm_sync.REPO,openfilm_sync.PATH,"main",
-                                         cache_dir/"blender-config.json",openfilm_sync.validate)
+        if s.get("registry","bundled")=="bundled":
+            config=json.loads((Path(__file__).resolve().parents[1]/openfilm_sync.PATH).read_text())
+            openfilm_sync.validate(config)
+            mode="bundled"
+        else:
+            config,mode=github_config.cached(openfilm_sync.REPO,openfilm_sync.PATH,"main",
+                                             cache_dir/"blender-config.json",openfilm_sync.validate)
         print("CONFIG",source,mode,flush=True)
         rows=[openfilm_sync.resolve(f) for f in config["films"]]
     elif kind in ("t4","spider"):
@@ -52,6 +60,7 @@ def run(sources,cache_dir,runner=refresh_one):
 
 def main():
     p=argparse.ArgumentParser()
+    p.add_argument("--verify",action="store_true")
     p.add_argument("config",nargs="?",type=Path)
     p.add_argument("--cache-dir",type=Path,default=Path("/var/lib/tvx"))
     args=p.parse_args()
@@ -60,7 +69,15 @@ def main():
         sources=json.loads(config.read_text(encoding="utf-8"))["sources"]
     else:
         sources=[{"id":"blender_official","format":"blender","authorized":True,"priority":10}]
-    return run(sources,args.cache_dir)
+    if config.exists():
+        import os
+        os.environ["TVX_SOURCES"]=str(config.resolve())
+    result=run(sources,args.cache_dir)
+    if args.verify:
+        import verify
+        approved={s["id"] for s in sources if s.get("authorized") is True}
+        result |= verify.run(approved)
+    return result
 
 if __name__=="__main__":
     sys.exit(main())

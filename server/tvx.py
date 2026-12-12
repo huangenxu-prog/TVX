@@ -40,11 +40,13 @@ def connect():
     """)
     from t4_catalog import schema
     schema(db)
+    import lines
+    lines.schema(db)
     return db
 
 def media_url(value):
     u = urlsplit(value)
-    if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+    if u.scheme not in ("http", "https") or not u.hostname or u.username is not None or u.password is not None or u.port == 0 or any(c.isspace() for c in value):
         raise ValueError("expected HTTP(S) media URL")
     if any(x in value for x in ("$", "#", "\n", "\r")):
         raise ValueError("URL incompatible with TVBox serialization")
@@ -71,6 +73,7 @@ def refresh(source, rows, priority=100):
     if not rows:
         raise ValueError("empty snapshot; previous catalog retained")
     prepared = []
+    aliases = []
     for row in rows:
         title = str(row["title"]).strip()
         kind = row["kind"]
@@ -84,39 +87,54 @@ def refresh(source, rows, priority=100):
         key = ["canonical", kind, year, season, normalize(identity)] if identity else [
             "local", source, local_id, kind, year, season
         ]
+        if row.get("edition"):
+            key.append(normalize(row["edition"]))
         item = hashlib.sha256(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:32]
+        if not isinstance(row.get("aliases",[]),list):
+            raise ValueError("aliases must be a list")
+        aliases.extend((item,source,normalize(a)) for a in row.get("aliases",[]) if normalize(a))
         episodes = row["episodes"]
         if not isinstance(episodes, list) or not episodes:
             raise ValueError("episodes required")
         offers = []
+        metadata = []
         for ep in episodes:
             name = str(ep["name"]).strip()
             if not name or any(x in name for x in "$#\r\n"):
                 raise ValueError("invalid episode name")
-            offers.append((item, source, name, media_url(ep["url"]), int(priority)))
+            offers.append((item, source, name, media_url(ep["url"]), int(priority)+int(ep.get("priority",0))))
+            import lines
+            doc = lines.media(ep["url"],ep)
+            metadata.append((*offers[-1][:4],json.dumps(dict(lines.options(doc),format=doc["format"]),sort_keys=True)))
         prepared.append(((item,title,kind,year,season,identity,str(row.get("picture","")),
-                          str(row.get("description",""))), offers))
+                          str(row.get("description",""))), offers, metadata))
     with closing(connect()) as db, db:
+        db.execute("DELETE FROM aliases WHERE source=?", (source,))
         db.execute("DELETE FROM offers WHERE source=?", (source,))
-        for item, offers in prepared:
+        for item, offers, metadata in prepared:
             db.execute("""INSERT INTO items VALUES(?,?,?,?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET title=excluded.title,
                 picture=CASE WHEN items.picture='' THEN excluded.picture ELSE items.picture END,
                 description=CASE WHEN items.description='' THEN excluded.description ELSE items.description END""", item)
             db.executemany("INSERT OR IGNORE INTO offers VALUES(?,?,?,?,?)", offers)
+            db.executemany("INSERT OR REPLACE INTO media_options VALUES(?,?,?,?,?)", metadata)
+        db.executemany("INSERT OR IGNORE INTO aliases VALUES(?,?,?)",aliases)
         db.execute("DELETE FROM items WHERE NOT EXISTS (SELECT 1 FROM offers WHERE offers.item=items.id) AND NOT EXISTS (SELECT 1 FROM t4_offers WHERE t4_offers.item=items.id)")
     return len(prepared)
 
 def catalog(kind="", query="", page=1, ids=None, direct_only=False):
     where, args = ["1=1"], []
     if direct_only:
-        where.append("EXISTS (SELECT 1 FROM offers WHERE offers.item=items.id)")
+        where.append("EXISTS (SELECT 1 FROM admitted WHERE admitted.item=items.id AND mode='direct')")
+    if os.getenv("TVX_VERIFIED_ONLY")=="1":
+        where.append("EXISTS (SELECT 1 FROM admitted WHERE item=items.id AND mode!='live')")
     if kind:
         where.append("kind=?")
         args.append(kind)
     if query:
-        where.append("instr(lower(title), lower(?))>0")
-        args.append(query)
+        where.append("""(instr(lower(title), lower(?))>0 OR EXISTS
+            (SELECT 1 FROM aliases WHERE item=items.id AND instr(alias,?)>0))""")
+        args.extend((query,normalize(query)))
     if ids is not None:
         ids = ids[:100]
         if not ids:
@@ -131,7 +149,7 @@ def catalog(kind="", query="", page=1, ids=None, direct_only=False):
         return count, [dict(row) for row in rows]
 
 def offers_for(item, episode=None):
-    sql, args = "SELECT * FROM offers WHERE item=?", [item]
+    sql, args = "SELECT item,source,episode,url,priority FROM admitted WHERE mode='direct' AND item=?", [item]
     if episode is not None:
         sql += " AND episode=?"
         args.append(episode)
@@ -163,21 +181,23 @@ class Handler(BaseHTTPRequestHandler):
             elif p.path == "/v1/catalog":
                 count, rows = catalog(get("kind"),get("q"),page)
                 result = {"total":count,"page":page,"items":rows}
+            elif p.path == "/v1/detail":
+                _,rows = catalog(ids=[get("id")])
+                if not rows:
+                    return self.send_json({"error":"unknown item"},404)
+                result={"item":rows[0]}
+            elif p.path == "/v1/live":
+                import lines
+                result={"channels":lines.channels()}
             elif p.path == "/v1/episodes":
                 from t4_catalog import episodes
                 result = {"episodes":episodes(get("id"))}
-            elif p.path == "/v1/play":
-                from t4_catalog import resolve
-                episode = get("episode") or None
-                rows = offers_for(get("id"),episode)
-                if not rows or get("resolver") == "t4":
-                    dynamic,known = resolve(get("id"),episode)
-                    rows = dynamic if get("resolver") == "t4" else rows + dynamic
-                    if not rows and known:
-                        return self.send_json({"error":"resolver unavailable","offers":[]},503)
-                result = {"offers":rows}
-                if not rows:
-                    return self.send_json(result,404)
+            elif p.path in ("/v1/play","/v1/live/play"):
+                import lines
+                live=p.path=="/v1/live/play"
+                rows,status=lines.play(get("id"),"" if live else get("episode"),live,
+                                       get("failed_offer_ids"),get("resolver")=="t4")
+                return self.send_json({"offers":rows},status)
             elif p.path in ("/vod","/api.php/provide/vod/","/api.php/provide/vod"):
                 ids = get("ids").split(",") if get("ids") else None
                 count, rows = catalog(get("t"),get("wd") or get("key"),page,ids,direct_only=True)
@@ -195,6 +215,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, obj, status=200):
         body = json.dumps(obj,ensure_ascii=False).encode()
         self.send_response(status)
+        self.send_header("Cache-Control","no-store")
         self.send_header("Content-Type","application/json; charset=utf-8")
         self.send_header("Content-Length",str(len(body)))
         self.end_headers()
@@ -215,6 +236,7 @@ def main():
     if args.command == "ingest":
         print("INGEST_OK",refresh(args.source,load_manifest(args.manifest),args.priority))
     else:
+        os.environ["TVX_VERIFIED_ONLY"]="1"
         with closing(connect()):
             pass
         ThreadingHTTPServer((args.host,args.port),Handler).serve_forever()

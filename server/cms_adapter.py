@@ -51,7 +51,7 @@ def convert(row, kinds, identities):
     identity = identities.get(local_id, {})
     return {"id":local_id, "title":row["vod_name"], "kind":kind,
             "year":str(row.get("vod_year") or ""), "season":str(identity.get("season","")),
-            "identity":str(identity.get("id","")), "picture":row.get("vod_pic") or "",
+            "aliases":identity.get("aliases",[]), "edition":identity.get("edition",""), "identity":str(identity.get("id","")), "picture":row.get("vod_pic") or "",
             "description":row.get("vod_content") or "", "episodes":episodes}
 
 def snapshot(source, fetch=fetch_json):

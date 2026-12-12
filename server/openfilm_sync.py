@@ -45,16 +45,16 @@ def resolve(film,fetcher=fetch_video):
     for f in data.get("files",[]):
         url=f.get("fileUrl") or ""
         height=int((f.get("resolution") or {}).get("id",0))
-        if 0<height<=720 and urlsplit(url).scheme=="https" and urlsplit(url).path.lower().endswith(".mp4"):
+        if 0<height<=720 and int(f.get("width") or 0)<=1280 and urlsplit(url).scheme=="https" and urlsplit(url).path.lower().endswith(".mp4"):
             candidates.append((height,tvx.media_url(url)))
     if not candidates:
         raise ValueError("no compatible direct MP4")
-    height,url=max(candidates)
+    selected=sorted(set(candidates),reverse=True)[:2]
     pic=data.get("thumbnailPath") or ""
     return dict(id=film["id"],identity=film["identity"],title=film["title"],year=film["year"],
-                kind="movie",picture=urljoin(ORIGIN,pic) if pic else "",
+                kind="movie",aliases=film.get("aliases",[]),picture=urljoin(ORIGIN,pic) if pic else "",
                 description="© Blender Foundation | CC BY 3.0 | https://creativecommons.org/licenses/by/3.0/ | "+ORIGIN+"/w/"+film["uuid"],
-                episodes=[dict(name="正片",url=url)])
+                episodes=[dict(name="正片",url=url,priority=i) for i,(_,url) in enumerate(selected)])
 
 def run(cache,ref="main"):
     config,mode=github_config.cached(REPO,PATH,ref,cache,validate)

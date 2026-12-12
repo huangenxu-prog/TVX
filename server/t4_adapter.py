@@ -24,7 +24,7 @@ class T4Client:
             query["extend"]=self.extend if isinstance(self.extend,str) else json.dumps(self.extend,ensure_ascii=False)
         url=urlunsplit((self.base.scheme,self.base.netloc,self.base.path,urlencode(query),""))
         req=Request(url,headers={"User-Agent":"TVX/1.0","Accept":"application/json"})
-        with self.opener(req,timeout=15) as response:
+        with self.opener(req,timeout=getattr(self,"timeout",15)) as response:
             raw=response.read(tvx.LIMIT+1)
         if len(raw)>tvx.LIMIT:
             raise ValueError("response too large")
@@ -99,7 +99,7 @@ class T4Client:
             if k.lower() not in ("user-agent","referer","origin","accept"):
                 raise ValueError("unsupported playback header")
             allowed[k]=v
-        return {"url":url,"format":fmt,"headers":allowed}
+        return {"url":url,"format":fmt,"headers":allowed,"expires_at":int(doc.get("expires_at") or 0)}
 
 def main():
     p=argparse.ArgumentParser()

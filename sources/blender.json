@@ -8,6 +8,7 @@
       "uuid": "bf1f3fb5-b119-4f9f-9930-8e20e892b898",
       "year": "2008",
       "title": "Big Buck Bunny",
+      "aliases": ["大雄兔", "大兔子", "daxiongtu", "datuzi"],
       "identity": "blender:bbb"
     },
     {
@@ -15,6 +16,7 @@
       "uuid": "0eb052d0-fd51-43e6-aa33-ecdbf77a5d40",
       "year": "2010",
       "title": "Sintel",
+      "aliases": ["辛特尔", "xinteer"],
       "identity": "blender:sintel"
     }
   ]

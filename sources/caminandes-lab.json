@@ -1,0 +1,22 @@
+{
+  "items": [
+    {
+      "id": "caminandes",
+      "identity": "blender:caminandes",
+      "title": "Caminandes",
+      "kind": "animation",
+      "picture": "https://video.blender.org/lazy-static/thumbnails/23f3ef79-15dc-44c5-aa45-cf92e78a4509.jpg",
+      "description": "© Blender Institute · Gran Dillama / Llamigos · https://video.blender.org/w/fb70d459-48d2-4db5-adba-813c84f9200a · https://video.blender.org/w/23f3ef79-15dc-44c5-aa45-cf92e78a4509",
+      "episodes": [
+        {
+          "name": "第2集",
+          "url": "https://video.blender.org/object-storage/web_videos/fb70d459-48d2-4db5-adba-813c84f9200a-480.mp4"
+        },
+        {
+          "name": "第3集",
+          "url": "https://video.blender.org/object-storage/web_videos/23f3ef79-15dc-44c5-aa45-cf92e78a4509-480.mp4"
+        }
+      ]
+    }
+  ]
+}
