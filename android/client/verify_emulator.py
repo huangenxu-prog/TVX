@@ -53,7 +53,9 @@ def center(node):
 
 def focus(target):
     for _ in range(16):
-        nodes = ui()
+        # UiAutomation can transiently return a null root during navigation.
+        # Retry observation only; never replay a key or accept stale XML.
+        nodes = wait_for(ui, 'UI hierarchy unavailable during D-pad focus', timeout=25)
         current = next((n for n in nodes if n.get("focused") == "true"), None)
         matches = [n for n in nodes if n.get("focusable") == "true" and label(n) == target]
         if not matches:
