@@ -52,6 +52,29 @@ public final class Preview2Acceptance extends Instrumentation {
                     }
                     return false;
                 }), 90000, "no cross-repository recommendation card");
+                String[] target = main(() -> {
+                    Object adapter = fragment.getField("homeHotVodAdapter").get(null);
+                    List<?> cards = (List<?>) adapter.getClass().getMethod("getData").invoke(adapter);
+                    for (Object card : cards) {
+                        String title = (String) card.getClass().getField("name").get(card);
+                        String key = (String) card.getClass().getField("sourceKey").get(card);
+                        if ("TVX Fixture discover".equals(title) && key != null && key.startsWith("tvx@")) {
+                            return new String[]{key, (String) card.getClass().getField("id").get(card)};
+                        }
+                    }
+                    return null;
+                });
+                check(target != null, "recommendation disappeared");
+                Activity detail = startActivitySync(intent("DetailActivity")
+                        .putExtra("sourceKey", target[0]).putExtra("id", target[1]));
+                active = detail;
+                waitUntil(() -> main(() -> {
+                    Object info = read(detail, "vodInfo");
+                    if (info == null) return false;
+                    return target[0].equals(info.getClass().getField("sourceKey").get(info))
+                            && target[1].equals(info.getClass().getField("id").get(info));
+                }), 30000, "secondary recommendation could not open detail");
+                close(detail);
             });
             runCase("line", () -> {
                 Activity player = startPlayer("line", "missing.mp4", "fixture.mp4");

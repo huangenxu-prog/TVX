@@ -172,6 +172,12 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
                     Bundle bundle = new Bundle();
                     bundle.putString("id", vod.id);
                     bundle.putString("sourceKey", vod.sourceKey);
+                    if (discoveryGroups != null && Hawk.get(HawkConfig.HOME_REC, 0) != 2) {
+                        List<Movie.Video> alternatives = discoveryGroups.alternatives(vod, 32);
+                        if (!alternatives.isEmpty()) {
+                            bundle.putSerializable("tvxSearchAlternatives", new ArrayList<>(alternatives));
+                        }
+                    }
                     if (vod.id.startsWith("msearch:")) {
                         bundle.putString("title", vod.name);
                         jumpActivity(FastSearchActivity.class, bundle);
@@ -329,6 +335,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
 
     /** Preserve the initial cards and focus; append small batches from other configured sites. */
     private boolean discoveryStarted;
+    private SearchGroups<Movie.Video> discoveryGroups;
 
     private List<SourceBean> discoverySites(List<SourceBean> sites, String skip) {
         List<SourceBean> result = new ArrayList<>();
@@ -353,6 +360,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
                 Hawk.get(HawkConfig.HOME_REC, 0) == 1 ? primary.getKey() : null);
         SourceViewModel vm = new ViewModelProvider(this).get(SourceViewModel.class);
         SearchGroups<Movie.Video> groups = new SearchGroups<>();
+        discoveryGroups = groups;
         for (Movie.Video card : adapter.getData()) {
             if (card != null) groups.add(discoveryEntry(card));
         }
