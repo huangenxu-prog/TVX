@@ -59,7 +59,20 @@ class Handler(BaseHTTPRequestHandler):
                     for i,(key,fmt,suffix) in enumerate(plan) if key not in failed]
             return self.reply(dict(offers=offers),200 if offers else 404)
         if p.path=="/timeout.mp4":
-            time.sleep(24)
+            # Keep TCP reads alive without completing HTTP headers or delivering
+            # a media frame. A silent socket hits IJK rw_timeout before the
+            # client's 20-second first-frame watchdog can be exercised.
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nX-Fixture-Stall: ")
+                self.wfile.flush()
+                for _ in range(30):
+                    time.sleep(1)
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            self.close_connection=True
+            return
         if re.fullmatch(r"/(?:fixture(?:\.mp4|\.m3u8|\d+\.ts)|poster-[1-8]\.png)",p.path):
             f=self.server.media_dir/p.path[1:]
             if f.is_file():
