@@ -20,6 +20,8 @@ jobs:
           cd prototype/ytvbox-pilot
           javac --release 8 FallbackPilot.java
           java FallbackPilot
+          javac --release 8 -d . ../../android/ytvbox/app/src/main/java/com/github/tvbox/osc/util/LatestRequest.java LatestRequestTest.java
+          java LatestRequestTest
       - name: Check out pinned upstream without running its code
         uses: actions/checkout@v4
         with:
