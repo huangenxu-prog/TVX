@@ -49,7 +49,18 @@ s=p.read_text()
 assert s.count("applicationId 'com.github.tvbox.osc.jun'")==1
 s=s.replace("applicationId 'com.github.tvbox.osc.jun'","applicationId 'com.huangenxu.tvx'")
 s=s.replace("minSdkVersion 19","minSdkVersion 23")
+# java32 uses src/normal/java; Python flavors are not required and the
+# upstream pyramid project has a Windows-specific Python executable.
+for flavor in ("python","python32","python64"):
+    s=s.replace('    '+flavor+'Implementation project(":pyramid")','')
 p.write_text(s)
+p=Path("settings.gradle")
+s=p.read_text()
+assert "include ':pyramid'" in s
+p.write_text(s.replace("include ':pyramid'",""))
+p=Path("build.gradle")
+s=p.read_text()
+p.write_text(s.replace('        classpath "com.chaquo.python:gradle:12.0.1"',''))
 p=app/"src/main/AndroidManifest.xml"
 ET.register_namespace("android","http://schemas.android.com/apk/res/android")
 a="{http://schemas.android.com/apk/res/android}"
