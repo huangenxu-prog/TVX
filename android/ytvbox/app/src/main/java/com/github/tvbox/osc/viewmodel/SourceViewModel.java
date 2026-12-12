@@ -529,7 +529,27 @@ public class SourceViewModel extends ViewModel {
     }
 
     // detailContent
+    private final LatestRequest detailGeneration = new LatestRequest();
+
+    private void publishDetail(long generation, AbsXml data) {
+        App.post(() -> detailGeneration.commit(generation, () -> detailResult.setValue(data)));
+    }
+
+    private void resolveDetail(long generation, AbsXml data) {
+        if (!detailGeneration.isCurrent(generation)) return;
+        if (data == null) { publishDetail(generation, null); return; }
+        try {
+            AbsXml resolved = checkPush(data);
+            if (!detailGeneration.isCurrent(generation)) return;
+            if (resolved == null) publishDetail(generation, null);
+            else checkThunder(resolved, 0, generation);
+        } catch (Exception e) {
+            publishDetail(generation, null);
+        }
+    }
+
     public void getDetail(String sourceKey, String urlid) {
+        final long generation = detailGeneration.begin();
 
         if (urlid.startsWith("push://") && ApiConfig.get().getSource("push_agent") != null) {
             String pushUrl = urlid.substring(7);
@@ -549,7 +569,7 @@ public class SourceViewModel extends ViewModel {
     
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         if (sourceBean == null) {
-            detailResult.postValue(null);
+            publishDetail(generation, null);
             Log.e("sourceBean", "get sourceBean got null, this should not be happended, maybe apiconfig get from http failed and use cache, sourceKey is " + sourceKey);
             return;
         }
@@ -584,7 +604,7 @@ public class SourceViewModel extends ViewModel {
                     } catch (Exception e) {
                         LOG.i("echo--getDetail--error: " + e.getMessage());
                     } finally {
-                        json(detailResult, json, sourceBean.getKey());
+                        resolveDetail(generation, json(null, json, sourceBean.getKey()));
                         executor.shutdown();
                     }
                 }
@@ -612,22 +632,22 @@ public class SourceViewModel extends ViewModel {
                         public void onSuccess(Response<String> response) {
                             if (type == 0) {
                                 String xml = response.body();
-                                xml(detailResult, xml, sourceBean.getKey());
+                                resolveDetail(generation, xml(null, xml, sourceBean.getKey()));
                             } else {
                                 String json = response.body();
                                 LOG.i(json);
-                                json(detailResult, json, sourceBean.getKey());
+                                resolveDetail(generation, json(null, json, sourceBean.getKey()));
                             }
                         }
 
                         @Override
                         public void onError(Response<String> response) {
                             super.onError(response);
-                            json(detailResult, "", sourceBean.getKey());
+                            publishDetail(generation, null);
                         }
                     });
         } else {
-            detailResult.postValue(null);
+            publishDetail(generation, null);
         }
     }
 
@@ -1162,6 +1182,11 @@ public class SourceViewModel extends ViewModel {
     }
 
     public void checkThunder(AbsXml data, int index) {
+        checkThunder(data, index, detailGeneration.current());
+    }
+
+    private void checkThunder(AbsXml data, int index, long generation) {
+        if (!detailGeneration.isCurrent(generation)) return;
         boolean thunderParse = false;
         if (data.movie != null && data.movie.videoList != null && data.movie.videoList.size() == 1) {
             Movie.Video video = data.movie.videoList.get(0);
@@ -1182,16 +1207,18 @@ public class SourceViewModel extends ViewModel {
                     Thunder.parse(App.getInstance(), video.urlBean, new Thunder.ThunderCallback() {
                         @Override
                         public void status(int code, String info) {
+                            if (!detailGeneration.isCurrent(generation)) return;
                             if (code >= 0) {
                                 LOG.i(info);
                             } else {
                                 video.urlBean.infoList.get(0).beanList.get(0).name = info;
-                                detailResult.postValue(data);
+                                publishDetail(generation, data);
                             }
                         }
 
                         @Override
                         public void list(Map<Integer, String> urlMap) {
+                            if (!detailGeneration.isCurrent(generation)) return;
                             for (int key : urlMap.keySet()) {
                                 String playList=urlMap.get(key);
                                 video.urlBean.infoList.get(key).urls = playList;
@@ -1212,7 +1239,7 @@ public class SourceViewModel extends ViewModel {
                                 }
                                 video.urlBean.infoList.get(key).beanList = infoBeanList;
                             }
-                            detailResult.postValue(data);
+                            publishDetail(generation, data);
                         }
 
                         @Override
@@ -1224,7 +1251,7 @@ public class SourceViewModel extends ViewModel {
             }
         }
         if (!thunderParse && index==0) {
-            detailResult.postValue(data);
+            publishDetail(generation, data);
         }
     }
 
@@ -1321,6 +1348,7 @@ public class SourceViewModel extends ViewModel {
         sortCleared = true;
         super.onCleared();
         playGeneration.invalidate();
+        detailGeneration.invalidate();
         closeExecutor(threadPoolGetPlay);
 
     }
