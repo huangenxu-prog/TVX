@@ -45,18 +45,41 @@ public final class FallbackPilot {
         private long generation;
         private Attempt active;
         private boolean confirmed;
-        // One session per explicit user episode selection; no cross-warehouse attempts yet.
+        // Existing Preview 1 policy: remain in the selected warehouse.
         public synchronized Attempt begin(Candidate selected, List<Candidate> candidates, int budget) {
+            return begin(selected, candidates, budget, Collections.singleton(selected.id.get(0)), 1);
+        }
+        // Experimental Preview 2 policy. The caller must supply explicitly approved warehouse IDs.
+        // This plans attempts only; Android must still load the matching config and verify playback.
+        public synchronized Attempt begin(Candidate selected, List<Candidate> candidates, int budget,
+                                          Set<String> approvedWarehouses, int warehouseBudget) {
             cancel();
-            if (budget < 1) throw new IllegalArgumentException("budget");
+            if (budget < 1 || warehouseBudget < 1) throw new IllegalArgumentException("budget");
+            Objects.requireNonNull(approvedWarehouses, "approvedWarehouses");
+            String home = selected.id.get(0);
+            if (!selected.allowed || !approvedWarehouses.contains(home)) return null;
             Set<List<String>> seen = new HashSet<>();
+            Set<String> warehouses = new LinkedHashSet<>();
+            warehouses.add(home);
             queue.add(selected); seen.add(selected.id);
-            for (int pass = 0; pass < 2; pass++) for (Candidate c : candidates) {
+            // Finish current VOD lines, then current warehouse sites, then approved other warehouses.
+            for (int pass = 0; pass < 3; pass++) for (Candidate c : candidates) {
                 if (queue.size() >= budget) break;
-                if (!selected.id.get(0).equals(c.id.get(0)) || !selected.allowed || !c.matches(selected)) continue;
-                if (c.sameVod(selected) != (pass == 0)) continue;
-                if (seen.add(c.id)) queue.add(c);
+                if (c == null || !c.matches(selected)) continue;
+                String warehouse = c.id.get(0);
+                if (!approvedWarehouses.contains(warehouse)) continue;
+                int tier = c.sameVod(selected) ? 0 : home.equals(warehouse) ? 1 : 2;
+                if (tier != pass || seen.contains(c.id)) continue;
+                if (!warehouses.contains(warehouse) && warehouses.size() >= warehouseBudget) continue;
+                warehouses.add(warehouse);
+                seen.add(c.id); queue.add(c);
             }
+            // Keep each foreign warehouse contiguous, limiting configuration reloads.
+            // Stable ordering preserves existing priority within each warehouse.
+            List<Candidate> ordered = new ArrayList<>(queue);
+            final List<String> warehouseOrder = new ArrayList<>(warehouses);
+            ordered.sort(Comparator.comparingInt(c -> warehouseOrder.indexOf(c.id.get(0))));
+            queue.clear(); queue.addAll(ordered);
             return advance();
         }
         private Attempt advance() {
@@ -101,6 +124,34 @@ public final class FallbackPilot {
         check(s.failed(x.token) == null, "all invalid or duplicate candidates excluded");
         x = s.begin(a, all, 1); check(s.failed(x.token) == null, "bounded attempts");
         x = s.begin(a, all, 5); s.cancel(); check(!s.isCurrent(x.token), "cancel");
+        // Cross-warehouse policy is opt-in; identical site/VOD IDs in two warehouses stay distinct.
+        Candidate y = c("y", "b", "1", "l1", "06", 2026, "full", true);
+        Candidate x2 = c("x", "d", "1", "l2", "06", 2026, "full", true);
+        Candidate xWrong = c("x", "b", "1", "l2", "07", 2026, "full", true);
+        Candidate xLocked = c("x", "b", "1", "l3", "06", 2026, "full", false);
+        Candidate xUnknown = c("x", "b", "1", "l4", "06", 2026, "", true);
+        List<Candidate> multi = Arrays.asList(other, y, b, same, x2, xWrong, xLocked, xUnknown, other);
+        Set<String> approved = new HashSet<>(Arrays.asList("w", "x"));
+        x = s.begin(a, multi, 8, approved, 2);
+        for (Candidate expected : Arrays.asList(a, same, b, other, x2)) {
+            check(x != null && x.candidate == expected, "approved warehouse ordering / isolation");
+            long previous = x.token;
+            x = s.failed(previous);
+            check(!s.confirm(previous, true, 1500), "ignore stale warehouse callback");
+        }
+        check(x == null, "exclude unauthorized, wrong episode, unknown edition, locked and duplicate");
+        x = s.begin(a, multi, 8, approved, 1);
+        check(s.failed(s.failed(s.failed(x.token).token).token) == null, "warehouse budget");
+        x = s.begin(a, multi, 2, approved, 2);
+        check(s.failed(s.failed(x.token).token) == null, "global budget");
+        check(s.begin(a, multi, 8, Collections.singleton("x"), 2) == null, "unapproved initial warehouse");
+        x = s.begin(a, multi, 8, new HashSet<>(Arrays.asList("w","x","y")), 3);
+        for (Candidate expected : Arrays.asList(a, same, b, other, x2, y)) {
+            check(x != null && x.candidate == expected, "group contiguous warehouse attempts");
+            x = s.failed(x.token);
+        }
+        check(x == null, "all attempts exhausted");
+        System.out.println("CROSS_WAREHOUSE_PILOT_OK");
         System.out.println("FALLBACK_PILOT_OK");
     }
 }
