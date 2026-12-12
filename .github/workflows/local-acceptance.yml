@@ -1,17 +1,21 @@
 name: TVX local parsing and IJK runtime acceptance
 on:
-  workflow_dispatch:
-  push:
+  workflow_run:
+    workflows: ["TVX on-device ARM32 candidate"]
+    types: [completed]
     branches: [main]
-    paths:
-      - '.github/workflows/local-acceptance.yml'
-      - 'android/local/verify_local.py'
-      - 'android/local/fixture_server.py'
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful local candidate build run ID
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read
 jobs:
   translated-runtime:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -56,11 +60,16 @@ jobs:
       - name: Download exact successful candidate (no rebuild)
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ github.event.workflow_run.id || inputs.build_run }}
         run: |
-          gh run download 48948846409 --repo "$GITHUB_REPOSITORY" --name TVX-local-unverified-build --dir local-output
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          gh run view "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --json headSha,headBranch,conclusion,workflowName > runtime-evidence/candidate.json
+          python3 -c 'import json; d=json.load(open("runtime-evidence/candidate.json")); assert d["headBranch"]=="main" and d["conclusion"]=="success" and d["workflowName"]=="TVX on-device ARM32 candidate",d'
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name TVX-local-unverified-build --dir local-output
           cd local-output
           sha256sum -c SHA256SUMS.txt
-          echo "Build run 48948846409, commit 0dcc2374069ca5008f2644e86739d853613a7a6b" > ../runtime-evidence/candidate.txt
+          echo "Build run $BUILD_RUN" > ../runtime-evidence/candidate.txt
       - name: Generate fixture media
         run: |
           if ! command -v ffmpeg >/dev/null; then
