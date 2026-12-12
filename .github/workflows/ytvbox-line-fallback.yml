@@ -8,6 +8,7 @@ on:
       - 'android/ytvbox/app/build.gradle'
       - 'android/ytvbox/app/src/main/res/values*/strings.xml'
       - 'prototype/ytvbox-pilot/**'
+      - 'android/ytvbox/tests/preview2/**'
 permissions:
   contents: read
 concurrency:
@@ -86,3 +87,117 @@ jobs:
           path: tvx-candidate/
           if-no-files-found: error
           retention-days: 7
+
+  preview2-runtime:
+    runs-on: ubuntu-24.04
+    needs: android
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools emulator platforms;android-28 build-tools;34.0.0 system-images;android-28;google_apis;x86'
+          log-accepted-android-sdk-licenses: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          name: TVX-preview-arm32-candidate
+          path: candidate
+      - name: Prepare exact candidate and test-only instrumentation
+        run: |
+          set -euo pipefail
+          mkdir -p preview2-evidence "$RUNNER_TEMP/preview2/classes" "$RUNNER_TEMP/preview2/dex"
+          (cd candidate && sha256sum -c SHA256SUMS)
+          cp candidate/SHA256SUMS candidate/build-info.txt preview2-evidence/
+          grep -Fx "commit=$GITHUB_SHA" candidate/build-info.txt
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          tools="$sdk/build-tools/34.0.0"
+          tmp="$RUNNER_TEMP/preview2"
+          harness=android/ytvbox/tests/preview2
+          javac --release 8 -classpath "$sdk/platforms/android-28/android.jar" -d "$tmp/classes" "$harness/Preview2Acceptance.java"
+          mapfile -t classes < <(find "$tmp/classes" -name '*.class')
+          "$tools/d8" --min-api 23 --lib "$sdk/platforms/android-28/android.jar" --output "$tmp/dex" "${classes[@]}"
+          "$tools/aapt" package -f -M "$harness/AndroidManifest.xml" -I "$sdk/platforms/android-28/android.jar" -F "$tmp/harness-unsigned.apk"
+          (cd "$tmp/dex" && "$tools/aapt" add "$tmp/harness-unsigned.apk" classes.dex)
+          "$tools/zipalign" -f 4 "$tmp/harness-unsigned.apk" "$tmp/harness-aligned.apk"
+          keytool -genkeypair -keystore "$tmp/test.jks" -storepass android -keypass android -alias tvx-test -keyalg RSA -keysize 2048 -validity 7 -dname "CN=TVX Preview 2 CI only"
+          for input in candidate/TVX-preview-arm32.apk "$tmp/harness-aligned.apk"; do
+            if [ "$input" = candidate/TVX-preview-arm32.apk ]; then
+              output="$tmp/app-test.apk"
+            else
+              output="$tmp/harness-test.apk"
+            fi
+            "$tools/apksigner" sign --ks "$tmp/test.jks" --ks-key-alias tvx-test --ks-pass pass:android --key-pass pass:android --out "$output" "$input"
+            "$tools/apksigner" verify --min-sdk-version 23 "$output"
+          done
+          # Only the copies above are re-signed; the distribution artifact is unchanged.
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y ffmpeg libpulse0 libgl1 libegl1 libxkbcommon0 libxcb1 libx11-6 libxcomposite1 libxi6 libxtst6 libnss3 libasound2t64
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x180:rate=24 -f lavfi -i sine=frequency=520 -t 45 -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -c:a aac -movflags +faststart -y "$tmp/fixture.mp4"
+      - name: Boot API28 translated emulator and run controlled playback acceptance
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/preview2"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/preview2-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name tvx_preview2 --package 'system-images;android-28;google_apis;x86' --path "$ANDROID_AVD_HOME/tvx_preview2.avd"
+          test -s "$ANDROID_AVD_HOME/tvx_preview2.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | tee preview2-evidence/avds.txt
+          grep -Fxq tvx_preview2 preview2-evidence/avds.txt
+          python3 -u android/ytvbox/tests/preview2/cms.py --media "$tmp/fixture.mp4" >preview2-evidence/cms.log 2>&1 &
+          fixture_pid=$!
+          if [ -c /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi
+          "$ANDROID_HOME/emulator/emulator" -accel-check >preview2-evidence/accel.txt 2>&1 || true
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ] && grep -qi 'KVM.*usable' preview2-evidence/accel.txt; then
+            accel=on
+          else
+            export ANDROID_I_WANT_MY_TCG=yes
+            accel=off
+          fi
+          "$ANDROID_HOME/emulator/emulator" -avd tvx_preview2 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel "$accel" -memory 1536 -skin 1280x720 >preview2-evidence/emulator.log 2>&1 &
+          emulator_pid=$!
+          trap 'timeout 30 adb logcat -d >preview2-evidence/logcat.txt 2>&1 || true; kill "$fixture_pid" "$emulator_pid" 2>/dev/null || true' EXIT
+          booted=0
+          for i in $(seq 1 240); do
+            kill -0 "$emulator_pid" || exit 1
+            if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+              booted=1
+              break
+            fi
+            sleep 5
+          done
+          test "$booted" = 1
+          adb shell getprop >preview2-evidence/device-properties.txt
+          adb shell wm size 1280x720
+          adb shell wm density 160
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell input keyevent 82
+          adb install -g "$tmp/app-test.apk"
+          adb install "$tmp/harness-test.apk"
+          timeout 1500 adb shell am instrument -w tvx.acceptance/.Preview2Acceptance | tee preview2-evidence/instrumentation.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          text = Path("preview2-evidence/instrumentation.txt").read_text()
+          cases = ["line", "site", "repository", "timeout", "resume_and_pause", "exit", "search", "fast_search"]
+          for case in cases:
+              assert re.search(r"^INSTRUMENTATION_RESULT: " + re.escape(case) + r"=PASS\s*$", text, re.M), case
+          assert re.search(r"^INSTRUMENTATION_RESULT: setup=PASS api=", text, re.M), "setup"
+          assert re.search(r"^INSTRUMENTATION_CODE: -1\s*$", text, re.M), "instrumentation result"
+          assert "INSTRUMENTATION_RESULT: failed=true" not in text
+          print("PREVIEW2_CONTROLLED_RUNTIME_OK")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TVX-preview2-API28-translated-runtime-evidence
+          path: preview2-evidence/
+          if-no-files-found: warn
+          retention-days: 14
