@@ -798,10 +798,17 @@ public class SourceViewModel extends ViewModel {
     // playerContent
     //开销会不会太大了 参考 FongMi 写法优化 获取播放地址代码
     public ExecutorService threadPoolGetPlay = null;
+    private final LatestRequest playGeneration = new LatestRequest();
+
+    private void publishPlay(long generation, JSONObject result) {
+        App.post(() -> playGeneration.commit(generation, () -> playResult.setValue(result)));
+    }
 
     public void getPlay(String sourceKey, String playFlag, String progressKey, String url, String subtitleKey) {
+        final long generation = playGeneration.begin();
         if (threadPoolGetPlay != null) threadPoolGetPlay.shutdownNow();
-        threadPoolGetPlay = Executors.newFixedThreadPool(2);
+        final ExecutorService executor = Executors.newFixedThreadPool(2);
+        threadPoolGetPlay = executor;
         Callable<JSONObject> callable = () -> {
             if (Thread.currentThread().isInterrupted()) return null;
             SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
@@ -835,14 +842,20 @@ public class SourceViewModel extends ViewModel {
             }
             return result;
         };
-        threadPoolGetPlay.execute(() -> {
-            Future<JSONObject> future = threadPoolGetPlay.submit(callable);
+        executor.execute(() -> {
+            Future<JSONObject> future = null;
             try {
-                JSONObject jsonObject = future.get(15, TimeUnit.SECONDS);
-                playResult.postValue(jsonObject);
+                if (!playGeneration.isCurrent(generation)) return;
+                future = executor.submit(callable);
+                publishPlay(generation, future.get(15, TimeUnit.SECONDS));
             } catch (Throwable e) {
-                e.printStackTrace();
-                playResult.postValue(null);
+                if (playGeneration.isCurrent(generation)) {
+                    e.printStackTrace();
+                    publishPlay(generation, null);
+                }
+            } finally {
+                if (future != null && !future.isDone()) future.cancel(true);
+                executor.shutdownNow();
             }
         });
     }
@@ -1307,6 +1320,7 @@ public class SourceViewModel extends ViewModel {
     protected void onCleared() {
         sortCleared = true;
         super.onCleared();
+        playGeneration.invalidate();
         closeExecutor(threadPoolGetPlay);
 
     }
