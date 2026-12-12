@@ -260,12 +260,14 @@ public class VodController extends BaseController {
 
     LinearLayout mDanmuSetting;
 
-    private ApiConfig vodParseConfig = ApiConfig.get();
+    // BaseVideoController calls initView() from its constructor, before subclass
+    // field initializers run. Initialize the config inside initView, not here.
+    private ApiConfig vodParseConfig;
     private ParseAdapter vodParseAdapter;
 
     public void setVodParseConfig(ApiConfig config) {
-        vodParseConfig = config;
-        if (vodParseAdapter != null) vodParseAdapter.setNewData(config.getParseBeanList());
+        vodParseConfig = config == null ? ApiConfig.get() : config;
+        if (vodParseAdapter != null) vodParseAdapter.setNewData(vodParseConfig.getParseBeanList());
     }
 
     private boolean hasDanmu = false;
@@ -491,6 +493,7 @@ public class VodController extends BaseController {
         });
 
         mGridView.setLayoutManager(new V7LinearLayoutManager(getContext(), 0, false));
+        vodParseConfig = ApiConfig.get();
         vodParseAdapter = new ParseAdapter();
         vodParseAdapter.setOnItemClickListener(new BaseQuickAdapter.OnItemClickListener() {
             @Override
