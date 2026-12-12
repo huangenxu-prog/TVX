@@ -20,9 +20,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install emulator SDK
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-28;google_apis;x86'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools emulator system-images;android-28;google_apis;x86'
+          log-accepted-android-sdk-licenses: 'false'
       - name: Install emulator host libraries
         run: |
           set -euo pipefail
