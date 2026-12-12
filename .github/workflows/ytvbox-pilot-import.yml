@@ -1,0 +1,49 @@
+name: Y-TVBOX isolated upstream import
+on:
+  push:
+    branches: [rebuild/ytvbox-preview1]
+    paths:
+      - '.github/workflows/ytvbox-pilot-import.yml'
+permissions:
+  contents: write
+concurrency:
+  group: ytvbox-pilot-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: rebuild/ytvbox-preview1
+          fetch-depth: 1
+      - name: Obtain pinned source
+        uses: actions/checkout@v4
+        with:
+          repository: lunatickochiya/Y-TVBOX
+          ref: 6863564c47aff638949363fbac37c61bcfbf4e54
+          path: .upstream-import
+          persist-credentials: false
+      - name: Import tracked source into separate directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git branch --show-current)" = rebuild/ytvbox-preview1
+          test "$(git -C .upstream-import rev-parse HEAD)" = 6863564c47aff638949363fbac37c61bcfbf4e54
+          test ! -e android/ytvbox
+          mkdir -p android/ytvbox
+          git -C .upstream-import archive HEAD -- . ':!signing' | tar -xf - -C android/ytvbox
+          test -f android/ytvbox/LICENSE
+          test -f android/ytvbox/app/build.gradle
+          test -f android/ytvbox/app/src/main/java/com/github/tvbox/osc/ui/activity/DetailActivity.java
+          if find android/ytvbox -type f -size +95M -print -quit | grep -q .; then
+            echo "Upstream includes a file too large for direct GitHub import"; exit 1
+          fi
+          printf '%s\n' 'lunatickochiya/Y-TVBOX' '6863564c47aff638949363fbac37c61bcfbf4e54' 'Tracked upstream snapshot; signing directory excluded. Upstream license retained.' > android/ytvbox/TVX_UPSTREAM.txt
+          git add -f android/ytvbox
+          git diff --cached --stat | tail -n 12
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Import pinned Y-TVBOX baseline into isolated Android directory'
+          git push origin HEAD:refs/heads/rebuild/ytvbox-preview1
