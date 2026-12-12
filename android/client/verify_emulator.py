@@ -33,7 +33,11 @@ def keys(*events):
 
 def ui():
     path = "/sdcard/tvx-ui.xml"
-    adb("shell", "uiautomator", "dump", path)
+    # A failed dump can leave the previous screen XML behind. Never reuse it.
+    adb("shell", "rm", "-f", path)
+    result = adb("shell", "uiautomator", "dump", path)
+    if "dumped to" not in result:
+        return []
     data = adb("shell", "cat", path)
     return list(ET.fromstring(data).iter("node"))
 
@@ -232,7 +236,16 @@ def main():
     rendered("hls", before)
     assert 'name="last_channel">fixture-live<' in adb("shell", "run-as", PACKAGE, "cat", "shared_prefs/tvx.xml")
     keys(23)
-    wait_for(lambda: visible("直播频道"), "channel menu missing")
+    time.sleep(0.5)
+    shot(out, "06-live-channel-menu-attempt")
+    (out / "live-menu-window.txt").write_text(adb("shell", "dumpsys", "window", "windows"))
+    (out / "live-menu-activity.txt").write_text(adb("shell", "dumpsys", "activity", "activities"))
+    try:
+        wait_for(lambda: visible("直播频道"), "channel menu missing")
+    except AssertionError:
+        shot(out, "06-live-channel-menu-failure")
+        (out / "live-menu-failure-window.txt").write_text(adb("shell", "dumpsys", "window", "windows"))
+        raise
     shot(out, "06-live-channel-menu")
     keys(4)
     before = count("first-frame hls")
