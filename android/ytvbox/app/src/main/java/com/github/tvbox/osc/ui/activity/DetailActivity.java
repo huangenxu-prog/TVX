@@ -880,6 +880,16 @@ public class DetailActivity extends BaseActivity {
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void refresh(RefreshEvent event) {
+        if (event.type == RefreshEvent.TYPE_VOD_LINE_FALLBACK) {
+            if (!(event.obj instanceof com.github.tvbox.osc.util.VodLineFallback.Selection)) return;
+            com.github.tvbox.osc.util.VodLineFallback.Selection selection = (com.github.tvbox.osc.util.VodLineFallback.Selection) event.obj;
+            if (!selection.apply(vodInfo)) return;
+            preFlag = vodInfo.playFlag;
+            seriesFlagAdapter.notifyDataSetChanged();
+            refreshList();
+            insertVod(firstsourceKey, vodInfo);
+            return;
+        }
         if (event.type == RefreshEvent.TYPE_REFRESH) {
             if (event.obj != null) {
                 if (event.obj instanceof Integer) {
