@@ -25,6 +25,12 @@ public final class SiteMatchTest {
         check(SiteMatch.indexFor(movie,Arrays.asList("预告"),"film")==-1,"reject movie trailer");
         check(SiteMatch.indexFor(movie,Arrays.asList("正片","高清"),"film")==-1,"reject multiple film entries");
         check(SiteMatch.indexFor(a,Arrays.asList("正片"),"film")==-1,"series not film");
+        SiteMatch.Work sparse=work("测试剧",0,"","","","","");
+        check(SiteMatch.mayBeWork(a,sparse),"sparse search result eligible for detail lookup");
+        check(!SiteMatch.sameWork(a,sparse),"sparse result never eligible for playback switch");
+        check(!SiteMatch.mayBeWork(a,work("测试剧",2025,"电视剧","","","","")),"reject wrong year before lookup");
+        check(!SiteMatch.mayBeWork(a,work("测试剧",0,"","","","","粤语")),"reject conflicting language before lookup");
+        check(!SiteMatch.mayBeWork(a,work("测试剧2",0,"","","","","")),"exact title required");
         System.out.println("SITE_MATCH_TEST_OK");
     }
 }
