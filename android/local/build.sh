@@ -69,6 +69,8 @@ manifest=tree.getroot()
 application=manifest.find("application")
 application.set(a+"label","TVX")
 application.set(a+"allowBackup","false")
+ET.register_namespace("tools","http://schemas.android.com/tools")
+application.set("{http://schemas.android.com/tools}replace","android:allowBackup")
 for activity in application.findall("activity"):
     for intent in activity.findall("intent-filter"):
         if any(x.get(a+"name")=="android.intent.action.MAIN" for x in intent.findall("action")):
