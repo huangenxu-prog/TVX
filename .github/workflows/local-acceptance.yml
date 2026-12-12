@@ -1,0 +1,121 @@
+name: TVX local parsing and IJK runtime acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/local-acceptance.yml'
+      - 'android/local/verify_local.py'
+      - 'android/local/fixture_server.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  translated-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install emulator SDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-28;google_apis;x86'
+      - name: Install emulator host libraries
+        run: |
+          set -euo pipefail
+          mkdir -p runtime-evidence
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y libpulse0 libgl1 libegl1 libxkbcommon0 libxcb1 libx11-6 libxcomposite1 libxi6 libxtst6 libnss3 libasound2t64
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y ffmpeg
+          # The emulator launcher sets its own bundled Qt/QEMU library search path.
+          # Raw ldd on a QEMU executable without that environment is diagnostic only.
+          find "$ANDROID_HOME/emulator" -maxdepth 4 -type f \( -name 'qemu-system-*' -o -name 'libQt*Core*' -o -name 'libtcmalloc*' \) | sort > runtime-evidence/emulator-inventory.txt
+          ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64" > runtime-evidence/emulator-host-libraries.txt 2>&1 || true
+          "$ANDROID_HOME/emulator/emulator" -version 2>&1 | tee runtime-evidence/emulator-version.txt
+      - name: Create API28 x86 virtual device
+        run: |
+          set -euo pipefail
+          mkdir -p runtime-evidence
+          # Use the same explicit absolute AVD directory in both SDK tools.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/tvx-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'no\n' | avdmanager create avd --force --name tvx_api28_x86 --package 'system-images;android-28;google_apis;x86' --path "$ANDROID_AVD_HOME/tvx_api28_x86.avd" 2>&1 | tee runtime-evidence/avd-create.txt
+          avdmanager list avd 2>&1 | tee runtime-evidence/avdmanager-list.txt
+          ls -la "$ANDROID_AVD_HOME" | tee runtime-evidence/avd-directory.txt
+          test -s "$ANDROID_AVD_HOME/tvx_api28_x86.ini"
+          test -s "$ANDROID_AVD_HOME/tvx_api28_x86.avd/config.ini"
+          cp "$ANDROID_AVD_HOME/tvx_api28_x86.ini" runtime-evidence/avd.ini
+          cp "$ANDROID_AVD_HOME/tvx_api28_x86.avd/config.ini" runtime-evidence/avd-config.ini
+          "$ANDROID_HOME/emulator/emulator" -list-avds | tee runtime-evidence/avds.txt
+          grep -Fxq tvx_api28_x86 runtime-evidence/avds.txt
+      - name: Download exact successful candidate (no rebuild)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 48948846409 --repo "$GITHUB_REPOSITORY" --name TVX-local-unverified-build --dir local-output
+          cd local-output
+          sha256sum -c SHA256SUMS.txt
+          echo "Build run 48948846409, commit 0dcc2374069ca5008f2644e86739d853613a7a6b" > ../runtime-evidence/candidate.txt
+      - name: Generate fixture media
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+            sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y ffmpeg
+          fi
+          bash android/client/generate_fixtures.sh /tmp/tvx-fixtures
+      - name: Boot translated emulator and run real UI and IJK tests
+        run: |
+          set -euo pipefail
+          mkdir -p runtime-evidence
+          test -s "$ANDROID_AVD_HOME/tvx_api28_x86.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | tee runtime-evidence/avds-before-boot.txt
+          grep -Fxq tvx_api28_x86 runtime-evidence/avds-before-boot.txt
+          python3 android/local/fixture_server.py --media-dir /tmp/tvx-fixtures >runtime-evidence/gateway.log 2>&1 &
+          FIXTURE_PID=$!
+          # Prefer KVM on hosted Linux; fall back to the emulator's explicit TCG opt-in.
+          if [ -c /dev/kvm ]; then
+            sudo chmod 0666 /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -accel-check >runtime-evidence/accel-check.txt 2>&1 || true
+          cat runtime-evidence/accel-check.txt
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ] && grep -qi 'KVM.*usable' runtime-evidence/accel-check.txt; then
+            ACCEL=on
+          else
+            export ANDROID_I_WANT_MY_TCG=yes
+            ACCEL=off
+          fi
+          echo "accel=$ACCEL" | tee runtime-evidence/accel-mode.txt
+          "$ANDROID_HOME/emulator/emulator" -avd tvx_api28_x86 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel "$ACCEL" -memory 1536 -skin 1280x720 >runtime-evidence/emulator.log 2>&1 &
+          EMULATOR_PID=$!
+          trap 'timeout 30 adb logcat -d >runtime-evidence/logcat.txt 2>&1 || true; kill "$FIXTURE_PID" "$EMULATOR_PID" 2>/dev/null || true' EXIT
+          booted=0
+          for i in $(seq 1 240); do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              tail -n 100 runtime-evidence/emulator.log
+              exit 1
+            fi
+            if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+              booted=1
+              break
+            fi
+            sleep 5
+          done
+          test "$booted" = 1
+          adb shell getprop >runtime-evidence/device-properties.txt
+          adb shell wm size 1280x720
+          adb shell wm density 160
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          python3 android/local/verify_local.py --apk local-output/TVX-arm32-local-candidate.apk --output runtime-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TVX-local-API28-translated-ARMv7-evidence
+          path: runtime-evidence/
+          if-no-files-found: warn
+          retention-days: 14
