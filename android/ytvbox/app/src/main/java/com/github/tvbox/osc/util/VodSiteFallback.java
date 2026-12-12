@@ -1,0 +1,142 @@
+package com.github.tvbox.osc.util;
+
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import androidx.lifecycle.Observer;
+import com.github.tvbox.osc.api.ApiConfig;
+import com.github.tvbox.osc.bean.*;
+import com.github.tvbox.osc.viewmodel.SourceViewModel;
+import java.util.*;
+
+/** Sequential lookup of already discovered alternatives within the active config. */
+public final class VodSiteFallback {
+    public interface Callback {
+        void selected(VodInfo previous, VodInfo next);
+        void exhausted();
+    }
+    public static final class Change {
+        public final String previousSite, previousId;
+        public final VodInfo next;
+        public Change(VodInfo previous,VodInfo next) {
+            previousSite=previous.sourceKey; previousId=previous.id; this.next=next;
+        }
+        public boolean appliesTo(VodInfo info) {
+            return info!=null && Objects.equals(previousSite,info.sourceKey) && Objects.equals(previousId,info.id);
+        }
+    }
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private final SourceViewModel vm;
+    private final List<Movie.Video> candidates=new ArrayList<>();
+    private final Set<String> tried=new HashSet<>();
+    private final Observer<AbsXml> observer=this::onDetail;
+    private final Runnable timeout;
+    private VodInfo from;
+    private SiteMatch.Work identity;
+    private String episode;
+    private Movie.Video waiting;
+    private Callback callback;
+    private boolean attached;
+    public VodSiteFallback(SourceViewModel vm) { this.vm=vm; timeout=()->{ if (pending()) { this.vm.cancelDetail(); advance(); } }; }
+    private static SiteMatch.Work work(VodInfo v) {
+        return new SiteMatch.Work(v.name,v.year,v.type,v.actor,v.director,v.area,v.lang);
+    }
+    private static SiteMatch.Work work(Movie.Video v) {
+        return new SiteMatch.Work(v.name,v.year,v.type,v.actor,v.director,v.area,v.lang);
+    }
+    private static List<String> labels(List<VodInfo.VodSeries> line) {
+        List<String> result=new ArrayList<>();
+        if(line!=null) for(VodInfo.VodSeries s:line) result.add(s==null?null:s.name);
+        return result;
+    }
+    public boolean pending() { return callback!=null; }
+    public void configure(Bundle bundle,VodInfo initial) {
+        reset(); candidates.clear(); identity=initial==null?null:work(initial);
+        if(initial==null) return;
+        Movie.Video first=new Movie.Video();
+        first.sourceKey=initial.sourceKey; first.id=initial.id; first.name=initial.name;
+        candidates.add(first);
+        Object refs=bundle.getSerializable("tvxSearchAlternatives");
+        if(refs instanceof List<?>) for(Object item:(List<?>)refs)
+            if(item instanceof Movie.Video && candidates.size()<33) candidates.add((Movie.Video)item);
+        if(!attached) { vm.detailResult.observeForever(observer); attached=true; }
+    }
+    public void cancel() {
+        handler.removeCallbacks(timeout);
+        if(pending()) vm.cancelDetail();
+        callback=null; waiting=null; from=null;
+    }
+    public void reset() { cancel(); tried.clear(); episode=null; }
+    public void close() {
+        cancel();
+        if(attached) { vm.detailResult.removeObserver(observer); attached=false; }
+    }
+    public boolean start(VodInfo current,Callback cb) {
+        if(pending()) return true;
+        if(current==null || current.seriesMap==null || candidates.size()<2 || identity==null) return false;
+        String key=SiteMatch.episodeKey(work(current),labels(current.seriesMap.get(current.playFlag)),current.getplayIndex());
+        if(key==null || !SiteMatch.sameWork(identity,work(current))) return false;
+        if(!key.equals(episode)) { tried.clear(); episode=key; }
+        tried.add(current.sourceKey);
+        from=current; callback=cb;
+        if(!requestNext()) { cancel(); return false; }
+        return true;
+    }
+    private boolean requestNext() {
+        if(tried.size()>=4) return false;
+        for(Movie.Video ref:candidates) {
+            if(ref==null || ref.sourceKey==null || ref.id==null || ref.id.isEmpty()
+                    || ref.id.startsWith("push://") || tried.contains(ref.sourceKey)) continue;
+            SourceBean site=ApiConfig.get().getSource(ref.sourceKey);
+            if(site==null || !site.isChangeable()) continue;
+            int type=site.getType();
+            if(type!=0 && type!=1 && type!=3 && type!=4) continue;
+            tried.add(ref.sourceKey); waiting=ref;
+            try {
+                handler.postDelayed(timeout,18000);
+                vm.getDetail(ref.sourceKey,ref.id,true);
+                return true;
+            } catch(RuntimeException ex) {
+                handler.removeCallbacks(timeout); vm.cancelDetail(); waiting=null;
+                if(tried.size()>=4) return false;
+            }
+        }
+        return false;
+    }
+    private void advance() {
+        handler.removeCallbacks(timeout);
+        waiting=null;
+        if(requestNext()) return;
+        Callback cb=callback; cancel();
+        if(cb!=null) cb.exhausted();
+    }
+    private void onDetail(AbsXml data) {
+        if(!pending() || waiting==null) return;
+        handler.removeCallbacks(timeout); vm.cancelDetail();
+        VodInfo next=null;
+        if(data!=null && data.movie!=null && data.movie.videoList!=null && data.movie.videoList.size()==1) {
+            Movie.Video v=data.movie.videoList.get(0);
+            if(v!=null && Objects.equals(waiting.sourceKey,v.sourceKey) && Objects.equals(waiting.id,v.id)
+                    && SiteMatch.sameWork(identity,work(v))) {
+                try {
+                    VodInfo result=new VodInfo(); result.setVideo(v); result.sourceKey=v.sourceKey;
+                    result.reverseSort=from.reverseSort;
+                    if(result.seriesMap!=null) {
+                        if(result.reverseSort) result.reverse();
+                        for(Map.Entry<String,List<VodInfo.VodSeries>> line:result.seriesMap.entrySet()) {
+                            int index=SiteMatch.indexFor(work(v),labels(line.getValue()),episode);
+                            if(index<0 || line.getValue().get(index)==null) continue;
+                            String url=line.getValue().get(index).url;
+                            if(url==null || url.trim().isEmpty() || url.startsWith("push://")
+                                    || url.startsWith("magnet:") || url.startsWith("tvbox-drive://")) continue;
+                            VodLineFallback.Selection selection=new VodLineFallback.Selection(result,new LineFallback.Target(line.getKey(),index));
+                            if(selection.apply(result)) { next=result; break; }
+                        }
+                    }
+                } catch(RuntimeException ignored) {}
+            }
+        }
+        if(next==null) { advance(); return; }
+        Callback cb=callback; VodInfo previous=from; cancel(); cb.selected(previous,next);
+    }
+}
