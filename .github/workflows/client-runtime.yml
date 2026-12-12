@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/client-runtime.yml'
       - 'android/client/verify_emulator.py'
+      - 'android/client/mock_gateway.py'
+      - 'android/client/generate_fixtures.sh'
 permissions:
   contents: read
 jobs:
