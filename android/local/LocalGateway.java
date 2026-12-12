@@ -109,7 +109,7 @@ final class LocalGateway {
                     result=json(sp.searchContent(q,false,String.valueOf(page)));
                 } else {
                     JSONArray cls=categories.get(s.getKey());
-                    if(cls==null){
+                    if(cls==null || ((kind==null||kind.isEmpty())&&page==1)){
                         JSONObject home=json(sp.homeContent(false));cls=home.optJSONArray("class");
                         if(cls!=null)categories.put(s.getKey(),cls);
                         if((kind==null||kind.isEmpty())&&page==1){
