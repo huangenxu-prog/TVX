@@ -747,6 +747,62 @@ public class SourceViewModel extends ViewModel {
         }
     }
 
+    public interface CandidateSearchCallback { void complete(AbsXml result); }
+    private final LatestRequest candidateSearchGeneration = new LatestRequest();
+
+    public void cancelCandidateSearch() { candidateSearchGeneration.invalidate(); }
+
+    private void publishCandidateSearch(long generation, AbsXml result, CandidateSearchCallback callback) {
+        App.post(() -> candidateSearchGeneration.commit(generation, () -> callback.complete(result)));
+    }
+
+    /** Original source search protocol, without publishing to the UI's manual search bus. */
+    public void searchCandidate(String sourceKey, String title, CandidateSearchCallback callback) {
+        final long generation = candidateSearchGeneration.begin();
+        SourceBean site = ApiConfig.get().getSource(sourceKey);
+        if (site == null || !site.isSearchable() || !site.isQuickSearch() || !site.isChangeable()) {
+            publishCandidateSearch(generation,null,callback); return;
+        }
+        int type = site.getType();
+        if (type == 3) {
+            spThreadPool.execute(() -> {
+                if (!candidateSearchGeneration.isCurrent(generation)) return;
+                ExecutorService executor = Executors.newSingleThreadExecutor();
+                Future<String> future = null;
+                AbsXml data = null;
+                try {
+                    future = executor.submit(() -> ApiConfig.get().getCSP(site).searchContent(title,true));
+                    data = json(null,future.get(12,TimeUnit.SECONDS),site.getKey());
+                } catch (Exception ignored) {
+                } finally {
+                    if (future != null && !future.isDone()) future.cancel(true);
+                    executor.shutdownNow();
+                    publishCandidateSearch(generation,data,callback);
+                }
+            });
+        } else if (type == 0 || type == 1 || type == 4) {
+            OkGo.<String>get(site.getApi()).params("wd",title)
+                    .params(type == 0 ? null : "ac", type == 0 ? null : "detail")
+                    .params(type == 4 ? "quick" : null,type == 4 ? "true" : null)
+                    .tag("tvx_candidate_search")
+                    .execute(new AbsCallback<String>() {
+                        @Override public String convertResponse(okhttp3.Response response) throws Throwable {
+                            return response.body() == null ? "" : response.body().string();
+                        }
+                        @Override public void onSuccess(Response<String> response) {
+                            if (!candidateSearchGeneration.isCurrent(generation)) return;
+                            AbsXml data = type == 0 ? xml(null,response.body(),site.getKey()) : json(null,response.body(),site.getKey());
+                            publishCandidateSearch(generation,data,callback);
+                        }
+                        @Override public void onError(Response<String> response) {
+                            publishCandidateSearch(generation,null,callback);
+                        }
+                    });
+        } else {
+            publishCandidateSearch(generation,null,callback);
+        }
+    }
+
     // searchContent
     public void getQuickSearch(String sourceKey, String wd) {
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
@@ -1360,6 +1416,7 @@ public class SourceViewModel extends ViewModel {
         super.onCleared();
         playGeneration.invalidate();
         detailGeneration.invalidate();
+        candidateSearchGeneration.invalidate();
         closeExecutor(threadPoolGetPlay);
 
     }
