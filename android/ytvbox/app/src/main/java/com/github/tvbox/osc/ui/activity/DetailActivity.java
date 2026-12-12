@@ -568,7 +568,9 @@ public class DetailActivity extends BaseActivity {
             bundle.putString("sourceKey", sourceKey);
             bundle.putSerializable("VodInfo", vodInfo);
             if (showPreview) {
-                if (previewVodInfo == null) {
+                if (previewVodInfo == null || !java.util.Objects.equals(previewVodInfo.id, vodInfo.id)
+                        || !java.util.Objects.equals(previewVodInfo.sourceKey, vodInfo.sourceKey)) {
+                    previewVodInfo = null;
                     try {
                         ByteArrayOutputStream bos = new ByteArrayOutputStream();
                         ObjectOutputStream oos = new ObjectOutputStream(bos);
@@ -589,6 +591,7 @@ public class DetailActivity extends BaseActivity {
                     previewVodInfo.reverseSort = vodInfo.reverseSort;
                     previewVodInfo.playGroupCount = vodInfo.playGroupCount;
                     previewVodInfo.seriesMap = vodInfo.seriesMap;
+                    previewVodInfo.seriesFlags = vodInfo.seriesFlags;
                     bundle.putSerializable("VodInfo", previewVodInfo);
                 }
                 playFragment.setData(bundle);
