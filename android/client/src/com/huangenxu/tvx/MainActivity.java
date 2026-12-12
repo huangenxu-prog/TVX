@@ -64,6 +64,16 @@ public final class MainActivity extends Activity {
         TextView t=label(text,16,WHITE);t.setSingleLine(true);t.setEllipsize(TextUtils.TruncateAt.END);t.setFocusable(true);t.setClickable(true);t.setBackground(focusBg(color));
         t.setPadding(dp(4),dp(4),dp(4),dp(4));t.setOnClickListener(v->action.run());return t;
     }
+    private TextView navButton(String text,Runnable action,boolean selected){
+        TextView t=button(text,action,Color.TRANSPARENT);
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,dp(36));
+        t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        t.setPadding(dp(2),0,dp(2),0);
+        StateListDrawable bg=new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_focused},stroke(0xff482080,0xfff0c5ff,9));
+        bg.addState(new int[]{},fill(selected?0xff35165e:Color.TRANSPARENT,9));
+        t.setBackground(bg);return t;
+    }
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
     private LinearLayout.LayoutParams weight(float w){return new LinearLayout.LayoutParams(0,-1,w);}
@@ -84,21 +94,18 @@ public final class MainActivity extends Activity {
     private void shell(){
         root=column();root.setPadding(dp(22),dp(8),dp(22),dp(10));
         root.setBackground(new TvBackdrop());
-        nav=row();root.addView(nav,new LinearLayout.LayoutParams(-1,dp(48)));
-        TextView logo=label("TVX",25,WHITE);logo.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
-        SpannableString wordmark=new SpannableString("▶ TVX");
-        wordmark.setSpan(new ForegroundColorSpan(0xffa757ff),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        logo.setText(wordmark);
-        nav.addView(logo,new LinearLayout.LayoutParams(dp(90),-1));addGap(nav,12);
+        nav=row();root.addView(nav,new LinearLayout.LayoutParams(-1,dp(76)));
+        TextView logo=label("TVX",36,WHITE);logo.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
+        nav.addView(logo,new LinearLayout.LayoutParams(dp(100),-1));addGap(nav,8);
         String[] names={"首页","电影","剧集","综艺","直播"};String[] types={"","movie","series","show","live"};
         for(int i=0;i<names.length;i++){
-            final String k=types[i];TextView t=button(names[i],()->navigate(k),!search&&local.isEmpty()&&tab.equals(k)?PURPLE:Color.TRANSPARENT);
+            final String k=types[i];TextView t=navButton(names[i],()->navigate(k),!search&&local.isEmpty()&&tab.equals(k));
             nav.addView(t,weight(1));addGap(nav,5);
         }
-        nav.addView(button("⌕ 搜索",this::openSearch,search?PURPLE:Color.TRANSPARENT),weight(1.25f));
-        nav.addView(button("历史",()->localList("history"),local.equals("history")?PURPLE:Color.TRANSPARENT),weight(.85f));
-        nav.addView(button("收藏",()->localList("favorites"),local.equals("favorites")?PURPLE:Color.TRANSPARENT),weight(.85f));
-        nav.addView(button("设置",this::settings,Color.TRANSPARENT),weight(.85f));
+        nav.addView(navButton("搜索",this::openSearch,search),weight(1));
+        nav.addView(navButton("历史",()->localList("history"),local.equals("history")),weight(1));
+        nav.addView(navButton("收藏",()->localList("favorites"),local.equals("favorites")),weight(1));
+        nav.addView(navButton("设置",this::settings,false),weight(1));
         body=column();root.addView(body,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
     }
     private void openSearch(){
@@ -197,7 +204,7 @@ public final class MainActivity extends Activity {
     }
     private void submitQuery(){submittedQuery=query.trim();page=1;loadCatalog(true);}
     private LinearLayout keyboard(){
-        LinearLayout k=column();queryView=button(query.isEmpty()?"⌕  搜索片名":query,this::editQuery,PANEL);
+        LinearLayout k=column();queryView=button(query.isEmpty()?"搜索片名":query,this::editQuery,PANEL);
         k.addView(queryView,new LinearLayout.LayoutParams(-1,dp(48)));addGap(k,12);
         String letters="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
         for(int y=0;y<6;y++){
@@ -207,8 +214,8 @@ public final class MainActivity extends Activity {
             addGap(k,6);
         }
         LinearLayout cmd=row();k.addView(cmd,new LinearLayout.LayoutParams(-1,dp(50)));
-        cmd.addView(button("清空",()->{query="";queryView.setText("⌕ 搜索片名");},PANEL),weight(1));addGap(cmd,6);
-        cmd.addView(button("删除",()->{if(!query.isEmpty())query=query.substring(0,query.offsetByCodePoints(query.length(),-1));queryView.setText(query.isEmpty()?"⌕ 搜索片名":query);},PANEL),weight(1));addGap(cmd,6);
+        cmd.addView(button("清空",()->{query="";queryView.setText("搜索片名");},PANEL),weight(1));addGap(cmd,6);
+        cmd.addView(button("删除",()->{if(!query.isEmpty())query=query.substring(0,query.offsetByCodePoints(query.length(),-1));queryView.setText(query.isEmpty()?"搜索片名":query);},PANEL),weight(1));addGap(cmd,6);
         cmd.addView(button("搜索",this::submitQuery,PURPLE),weight(1));return k;
     }
     private void editQuery(){
