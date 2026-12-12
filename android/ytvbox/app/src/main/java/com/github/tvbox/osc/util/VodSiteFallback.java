@@ -125,6 +125,10 @@ public final class VodSiteFallback {
 
     private boolean requestNext() {
         if (sites != null && siteAttempts < 4 && requestSite()) return true;
+        // Loading a nested directory may have exposed new child repositories.
+        for (String id : ApiConfig.get().repositories().ids()) {
+            if (!repositoryOrder.contains(id)) repositoryOrder.add(id);
+        }
         if (repositoryIndex + 1 >= repositoryOrder.size()) return false;
         activeRepository = repositoryOrder.get(++repositoryIndex);
         siteAttempts = 0;

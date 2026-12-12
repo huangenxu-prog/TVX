@@ -13,7 +13,11 @@ class Handler(BaseHTTPRequestHandler):
         params = parse_qs(uri.query)
         base = self.server.base
         if uri.path == "/directory":
-            return self.reply({"urls": [{"url": name} for name in ("primary", "offline", "secondary")]})
+            return self.reply({"storeHouse": [{"sourceUrl": name} for name in ("primary-group", "offline", "secondary-group")]})
+        if uri.path == "/primary-group":
+            return self.reply({"urls": [{"url": "directory"}, {"url": "primary"}]})
+        if uri.path == "/secondary-group":
+            return self.reply({"urls": [{"url": "secondary-group"}, {"url": "primary"}, {"url": "secondary"}, {"url": "secondary"}]})
         if uri.path == "/primary":
             return self.reply(self.config("primary", ("same", "local", "invalid")))
         if uri.path == "/secondary":

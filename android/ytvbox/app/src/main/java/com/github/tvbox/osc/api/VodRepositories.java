@@ -17,6 +17,8 @@ import java.util.List;
 /** Ordered secondary configurations. Loading one never changes the active home or live configuration. */
 public final class VodRepositories {
     private static final int MAX_REPOSITORIES = 8;
+    static final int MAX_DIRECTORY_NODES = 64;
+    private final java.util.Set<String> knownUrls = new java.util.LinkedHashSet<>();
     private static final long LOAD_TIMEOUT_MS = 25000;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile List<Entry> entries = Collections.emptyList();
@@ -83,9 +85,18 @@ public final class VodRepositories {
     }
 
     void replace(List<String> urls) {
+        replace(urls, Collections.emptySet());
+    }
+
+    synchronized void replace(List<String> urls, java.util.Set<String> excluded) {
         List<Entry> previous = entries;
         List<Entry> replacement = new ArrayList<>();
-        for (String url : urls) replacement.add(new Entry(url));
+        knownUrls.clear();
+        knownUrls.addAll(excluded);
+        for (String url : urls) {
+            if (replacement.size() >= MAX_REPOSITORIES || knownUrls.size() >= MAX_DIRECTORY_NODES) break;
+            if (knownUrls.add(url)) replacement.add(new Entry(url));
+        }
         entries = Collections.unmodifiableList(replacement);
         main.post(() -> {
             for (Entry entry : previous) {
@@ -154,6 +165,12 @@ public final class VodRepositories {
                     @Override public void error(String message) { done(false); }
                 });
             }
+            @Override public void directory(List<String> children) {
+                main.post(() -> {
+                    main.removeCallbacks(timeout);
+                    expand(entry, config, children);
+                });
+            }
             @Override public void retry() { done(false); }
             @Override public void error(String message) { done(false); }
         };
@@ -162,6 +179,23 @@ public final class VodRepositories {
         } catch (RuntimeException error) {
             result.error(error.getMessage());
         }
+    }
+
+    /** A directory has no playable sites. Replace its slot with child configurations,
+     *  keeping already registered leaves and bounding traversal and loader count. */
+    private void expand(Entry entry, ApiConfig config, List<String> children) {
+        synchronized (this) {
+            if (entry.loading != config || !entries.contains(entry)) return;
+            List<Entry> next = new ArrayList<>(entries);
+            int position = next.indexOf(entry);
+            next.remove(position);
+            for (String url : children) {
+                if (next.size() >= MAX_REPOSITORIES || knownUrls.size() >= MAX_DIRECTORY_NODES) break;
+                if (knownUrls.add(url)) next.add(position++, new Entry(url));
+            }
+            entries = Collections.unmodifiableList(next);
+        }
+        finish(entry, config, false);
     }
 
     private void finish(Entry entry, ApiConfig config, boolean success) {

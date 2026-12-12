@@ -304,12 +304,15 @@ public class ApiConfig {
         if (config == null) throw new IllegalArgumentException("Empty source configuration");
         if (!config.has("sites") && !config.has("video")
                 && (config.has("urls") || config.has("storeHouse"))) {
+            String directoryUrl = apiUrl.startsWith("clan://") ? clanToAddress(apiUrl) : apiUrl;
+            List<String> urls = VodRepositories.readDirectory(directoryUrl, config);
             if (directoryDepth != 0 || repositories == null) {
-                callback.error("备用仓库必须是单仓配置");
+                callback.directory(urls);
                 return;
             }
-            List<String> urls = VodRepositories.readDirectory(apiUrl, config);
-            loadPrimary(request, urls, 0, useCache, callback);
+            java.util.Set<String> visited = new java.util.LinkedHashSet<>();
+            visited.add(directoryUrl);
+            loadPrimary(request, urls, visited, useCache, callback);
             return;
         }
         parseJson(apiUrl, config);
@@ -317,25 +320,43 @@ public class ApiConfig {
         callback.success();
     }
 
-    private void loadPrimary(long request, List<String> urls, int index, boolean useCache,
-                             LoadConfigCallback callback) {
+    private void loadPrimary(long request, List<String> urls, java.util.Set<String> visited,
+                             boolean useCache, LoadConfigCallback callback) {
         if (!configRequests.isCurrent(request)) return;
-        if (index >= urls.size()) {
+        while (!urls.isEmpty() && visited.contains(urls.get(0))) urls.remove(0);
+        if (urls.isEmpty() || visited.size() >= VodRepositories.MAX_DIRECTORY_NODES) {
             callback.error("多仓配置没有可用的主仓库");
             return;
         }
-        loadConfigUrl(request, urls.get(index), useCache, new LoadConfigCallback() {
+        String next = urls.remove(0);
+        visited.add(next);
+        loadConfigUrl(request, next, useCache, new LoadConfigCallback() {
             @Override public void success() {
-                List<String> alternatives = new ArrayList<>(urls);
-                alternatives.remove(index);
-                repositories.replace(alternatives);
+                List<String> alternatives = new ArrayList<>();
+                for (String url : urls) {
+                    if (!visited.contains(url) && !alternatives.contains(url)) alternatives.add(url);
+                }
+                repositories.replace(alternatives, visited);
                 callback.success();
+            }
+
+            @Override public void directory(List<String> children) {
+                List<String> pending = new ArrayList<>();
+                for (String url : children) {
+                    if (!visited.contains(url) && !pending.contains(url)) pending.add(url);
+                }
+                for (String url : urls) {
+                    if (!visited.contains(url) && !pending.contains(url)) pending.add(url);
+                }
+                if (pending.size() > VodRepositories.MAX_DIRECTORY_NODES)
+                    pending.subList(VodRepositories.MAX_DIRECTORY_NODES, pending.size()).clear();
+                loadPrimary(request, pending, visited, useCache, callback);
             }
 
             @Override public void retry() { error(""); }
 
             @Override public void error(String message) {
-                loadPrimary(request, urls, index + 1, useCache, callback);
+                loadPrimary(request, urls, visited, useCache, callback);
             }
         }, 1, false);
     }
@@ -972,6 +993,10 @@ public class ApiConfig {
         void retry();
 
         void error(String msg);
+
+        default void directory(List<String> urls) {
+            error("备用仓库必须是单仓配置");
+        }
     }
 
     public interface FastParseCallback {

@@ -29,6 +29,7 @@ public final class VodSearchSession {
         final String title;
         final Listener listener;
         boolean loadingRepositories;
+        final java.util.Set<String> visitedRepositories = new java.util.HashSet<>();
         int running;
 
         Request(String title, Listener listener) {
@@ -57,21 +58,22 @@ public final class VodSearchSession {
                 : java.util.Collections.emptyList();
         request.loadingRepositories = !repositories.isEmpty();
         enqueue(request, primary);
-        if (request.loadingRepositories) loadRepository(request, repositories, 0);
+        if (request.loadingRepositories) loadRepository(request);
     }
 
-    private void loadRepository(Request request, List<String> repositories, int index) {
+    private void loadRepository(Request request) {
         if (request != current) return;
-        if (index >= repositories.size()) {
-            request.loadingRepositories = false;
-            dispatch(request);
+        for (String id : ApiConfig.get().repositories().ids()) {
+            if (!request.visitedRepositories.add(id)) continue;
+            ApiConfig.get().repositories().load(id, sites -> {
+                if (request != current) return;
+                enqueue(request, sites);
+                loadRepository(request);
+            });
             return;
         }
-        ApiConfig.get().repositories().load(repositories.get(index), sites -> {
-            if (request != current) return;
-            enqueue(request, sites);
-            loadRepository(request, repositories, index + 1);
-        });
+        request.loadingRepositories = false;
+        dispatch(request);
     }
 
     private void enqueue(Request request, List<SourceBean> sites) {
