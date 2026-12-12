@@ -9,7 +9,7 @@ import com.github.tvbox.osc.bean.*;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import java.util.*;
 
-/** Sequential lookup of already discovered alternatives within the active config. */
+/** Bounded sequential fallback within the currently active configuration. */
 public final class VodSiteFallback {
     public interface Callback {
         void selected(VodInfo previous, VodInfo next);
@@ -29,6 +29,8 @@ public final class VodSiteFallback {
     private final SourceViewModel vm;
     private final List<Movie.Video> candidates=new ArrayList<>();
     private final Set<String> tried=new HashSet<>();
+    private final Set<String> searched=new HashSet<>();
+    private String searchingSite;
     private final Observer<AbsXml> observer=this::onDetail;
     private final Runnable timeout;
     private VodInfo from;
@@ -37,7 +39,7 @@ public final class VodSiteFallback {
     private Movie.Video waiting;
     private Callback callback;
     private boolean attached;
-    public VodSiteFallback(SourceViewModel vm) { this.vm=vm; timeout=()->{ if (pending()) { this.vm.cancelDetail(); advance(); } }; }
+    public VodSiteFallback(SourceViewModel vm) { this.vm=vm; timeout=()->{ if (pending()) { this.vm.cancelDetail(); this.vm.cancelCandidateSearch(); searchingSite=null; advance(); } }; }
     private static SiteMatch.Work work(VodInfo v) {
         return new SiteMatch.Work(v.name,v.year,v.type,v.actor,v.director,v.area,v.lang);
     }
@@ -63,20 +65,20 @@ public final class VodSiteFallback {
     }
     public void cancel() {
         handler.removeCallbacks(timeout);
-        if(pending()) vm.cancelDetail();
-        callback=null; waiting=null; from=null;
+        if(pending()) { vm.cancelDetail(); vm.cancelCandidateSearch(); }
+        callback=null; waiting=null; from=null; searchingSite=null;
     }
-    public void reset() { cancel(); tried.clear(); episode=null; }
+    public void reset() { cancel(); tried.clear(); searched.clear(); episode=null; }
     public void close() {
         cancel();
         if(attached) { vm.detailResult.removeObserver(observer); attached=false; }
     }
     public boolean start(VodInfo current,Callback cb) {
         if(pending()) return true;
-        if(current==null || current.seriesMap==null || candidates.size()<2 || identity==null) return false;
+        if(current==null || current.seriesMap==null || identity==null) return false;
         String key=SiteMatch.episodeKey(work(current),labels(current.seriesMap.get(current.playFlag)),current.getplayIndex());
         if(key==null || !SiteMatch.sameWork(identity,work(current))) return false;
-        if(!key.equals(episode)) { tried.clear(); episode=key; }
+        if(!key.equals(episode)) { tried.clear(); searched.clear(); episode=key; }
         tried.add(current.sourceKey);
         from=current; callback=cb;
         if(!requestNext()) { cancel(); return false; }
@@ -84,11 +86,12 @@ public final class VodSiteFallback {
     }
     private boolean requestNext() {
         if(tried.size()>=4) return false;
+        Map<String,String> enabled=SearchHelper.getSourcesForSearch();
         for(Movie.Video ref:candidates) {
             if(ref==null || ref.sourceKey==null || ref.id==null || ref.id.isEmpty()
                     || ref.id.startsWith("push://") || tried.contains(ref.sourceKey)) continue;
             SourceBean site=ApiConfig.get().getSource(ref.sourceKey);
-            if(site==null || !site.isChangeable()) continue;
+            if(site==null || !site.isChangeable() || (enabled!=null && !enabled.containsKey(ref.sourceKey))) continue;
             int type=site.getType();
             if(type!=0 && type!=1 && type!=3 && type!=4) continue;
             tried.add(ref.sourceKey); waiting=ref;
@@ -101,7 +104,42 @@ public final class VodSiteFallback {
                 if(tried.size()>=4) return false;
             }
         }
+        return discoverNext(enabled);
+    }
+
+    private boolean discoverNext(Map<String,String> enabled) {
+        if(searched.size()>=4 || tried.size()>=4) return false;
+        for(SourceBean site:ApiConfig.get().getSourceBeanList()) {
+            if(site==null || !site.isSearchable() || !site.isQuickSearch() || !site.isChangeable()) continue;
+            String key=site.getKey();
+            if(key==null || tried.contains(key) || searched.contains(key) || (enabled!=null && !enabled.containsKey(key))) continue;
+            searched.add(key); searchingSite=key;
+            try {
+                handler.postDelayed(timeout,15000);
+                vm.searchCandidate(key,identity.title,data->onSearch(key,data));
+                return true;
+            } catch(RuntimeException ex) {
+                handler.removeCallbacks(timeout); vm.cancelCandidateSearch(); searchingSite=null;
+                if(searched.size()>=4) return false;
+            }
+        }
         return false;
+    }
+
+    private void onSearch(String key,AbsXml data) {
+        if(!pending() || !Objects.equals(key,searchingSite)) return;
+        handler.removeCallbacks(timeout); vm.cancelCandidateSearch(); searchingSite=null;
+        Movie.Video unique=null;
+        if(data!=null && data.movie!=null && data.movie.videoList!=null) {
+            for(Movie.Video v:data.movie.videoList) {
+                if(v==null || !Objects.equals(key,v.sourceKey) || v.id==null || v.id.isEmpty()
+                        || !SiteMatch.mayBeWork(identity,work(v))) continue;
+                if(unique!=null && !Objects.equals(unique.id,v.id)) { unique=null; break; }
+                unique=v;
+            }
+        }
+        if(unique!=null && candidates.size()<64) candidates.add(unique);
+        advance();
     }
     private void advance() {
         handler.removeCallbacks(timeout);
