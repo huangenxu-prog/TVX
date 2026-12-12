@@ -548,7 +548,18 @@ public class SourceViewModel extends ViewModel {
         }
     }
 
+    public void cancelDetail() { detailGeneration.invalidate(); }
+
     public void getDetail(String sourceKey, String urlid) {
+        getDetail(sourceKey, urlid, false);
+    }
+
+    private void deliverDetail(long generation, AbsXml data, boolean directDetailOnly) {
+        if (directDetailOnly) publishDetail(generation, data);
+        else resolveDetail(generation, data);
+    }
+
+    public void getDetail(String sourceKey, String urlid, boolean directDetailOnly) {
         final long generation = detailGeneration.begin();
 
         if (urlid.startsWith("push://") && ApiConfig.get().getSource("push_agent") != null) {
@@ -604,7 +615,7 @@ public class SourceViewModel extends ViewModel {
                     } catch (Exception e) {
                         LOG.i("echo--getDetail--error: " + e.getMessage());
                     } finally {
-                        resolveDetail(generation, json(null, json, sourceBean.getKey()));
+                        deliverDetail(generation, json(null, json, sourceBean.getKey()), directDetailOnly);
                         executor.shutdown();
                     }
                 }
@@ -632,11 +643,11 @@ public class SourceViewModel extends ViewModel {
                         public void onSuccess(Response<String> response) {
                             if (type == 0) {
                                 String xml = response.body();
-                                resolveDetail(generation, xml(null, xml, sourceBean.getKey()));
+                                deliverDetail(generation, xml(null, xml, sourceBean.getKey()), directDetailOnly);
                             } else {
                                 String json = response.body();
                                 LOG.i(json);
-                                resolveDetail(generation, json(null, json, sourceBean.getKey()));
+                                deliverDetail(generation, json(null, json, sourceBean.getKey()), directDetailOnly);
                             }
                         }
 
