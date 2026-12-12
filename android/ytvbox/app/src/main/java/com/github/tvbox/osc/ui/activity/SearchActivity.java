@@ -101,6 +101,7 @@ public class SearchActivity extends BaseActivity {
     private TextView tvAddress;
     private ImageView ivQRCode;
     private SearchAdapter searchAdapter;
+    private final com.github.tvbox.osc.util.SearchGroups<Movie.Video> searchGroups = new com.github.tvbox.osc.util.SearchGroups<>();
     private PinyinAdapter wordAdapter;
     private String searchTitle = "";
     private ImageView tvSearchCheckbox;
@@ -276,6 +277,14 @@ public class SearchActivity extends BaseActivity {
                     Bundle bundle = new Bundle();
                     bundle.putString("id", video.id);
                     bundle.putString("sourceKey", video.sourceKey);
+                    ArrayList<Movie.Video> alternatives = new ArrayList<>();
+                    for (Movie.Video candidate : searchGroups.alternatives(video, 32)) {
+                        Movie.Video ref = new Movie.Video();
+                        ref.id = candidate.id; ref.sourceKey = candidate.sourceKey;
+                        ref.name = candidate.name; ref.year = candidate.year; ref.type = candidate.type;
+                        alternatives.add(ref);
+                    }
+                    bundle.putSerializable("tvxSearchAlternatives", alternatives);
                     jumpActivity(DetailActivity.class, bundle);
                 }
             }
@@ -741,6 +750,7 @@ public class SearchActivity extends BaseActivity {
         } catch (Throwable th) {
             th.printStackTrace();
         } finally {
+            searchGroups.clear();
             searchAdapter.setNewData(new ArrayList<>());
             allRunCount.set(0);
         }
@@ -796,7 +806,11 @@ public class SearchActivity extends BaseActivity {
         if (absXml != null && absXml.movie != null && absXml.movie.videoList != null && absXml.movie.videoList.size() > 0) {
             List<Movie.Video> data = new ArrayList<>();
             for (Movie.Video video : absXml.movie.videoList) {
-                data.add(video);
+                if (video == null) continue;
+                if (searchGroups.add(new com.github.tvbox.osc.util.SearchGroups.Entry<>(video, video.sourceKey, video.id,
+                        video.name, video.year, video.type, video.actor, video.director, video.area, video.lang))) {
+                    data.add(video);
+                }
             }
             if (searchAdapter.getData().size() > 0) {
                 searchAdapter.addData(data);
