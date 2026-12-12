@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/ytvbox-line-fallback.yml'
       - 'android/ytvbox/app/src/main/java/com/github/tvbox/osc/**'
+      - 'android/ytvbox/app/build.gradle'
+      - 'android/ytvbox/app/src/main/res/values*/strings.xml'
       - 'prototype/ytvbox-pilot/**'
 permissions:
   contents: read
@@ -44,9 +46,34 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Compile ARM32 debug variant
+      - name: Build independent ARM32 debug candidate
         working-directory: android/ytvbox
         run: |
-          set -eu
+          set -euo pipefail
           sed -i 's#https://mirrors.cloud.tencent.com/gradle/#https://services.gradle.org/distributions/#' gradle/wrapper/gradle-wrapper.properties
-          bash gradlew --no-daemon :app:compileArmeabiGenericNormalRegularDebugJavaWithJavac
+          bash gradlew --no-daemon :app:assembleArmeabiGenericNormalRegularDebug
+      - name: Verify package identity, API compatibility, ABI and signature
+        working-directory: android/ytvbox
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find app/build/outputs/apk -type f -name '*.apk')
+          test "${#apks[@]}" -eq 1
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          tools="$(find "$sdk/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)"
+          mkdir -p "$GITHUB_WORKSPACE/tvx-candidate"
+          cp "${apks[0]}" "$GITHUB_WORKSPACE/tvx-candidate/TVX-preview-arm32.apk"
+          cd "$GITHUB_WORKSPACE/tvx-candidate"
+          "$tools/aapt" dump badging TVX-preview-arm32.apk | tee badging.txt
+          grep -F "package: name='com.huangenxu.tvx.preview'" badging.txt
+          grep -F "application-label:'TVX'" badging.txt
+          grep -E "^sdkVersion:'(21|22|23)'$" badging.txt
+          python -c 'import zipfile; z=zipfile.ZipFile("TVX-preview-arm32.apk"); abis={n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; assert abis=={"armeabi-v7a"}, abis; print("ABI_OK",abis)'
+          "$tools/apksigner" verify --min-sdk-version 23 --verbose --print-certs TVX-preview-arm32.apk | tee signing.txt
+          sha256sum TVX-preview-arm32.apk | tee SHA256SUMS
+          printf 'commit=%s\nstatus=debug_candidate_not_playback_accepted\nembedded_source=none\n' "$GITHUB_SHA" | tee build-info.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TVX-preview-arm32-candidate
+          path: tvx-candidate/
+          if-no-files-found: error
+          retention-days: 7
