@@ -9,6 +9,11 @@ public class SourceBean {
     private int type;   // 0 xml 1 json 3 Spider
     private int searchable; // 是否可搜索
     private int quickSearch; // 是否可以快速搜索
+    private int changeable = 1; // upstream source preference; not a grant of access
+
+    public boolean isChangeable() { return changeable == 1; }
+
+    public void setChangeable(int value) { changeable = value; }
     private int filterable; // 可筛选?
     private int hide; // 设置的选择列表里隐藏
     private String playerUrl; // 站点解析Url
