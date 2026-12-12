@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   compile:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -23,10 +23,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '11'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-33 build-tools;30.0.3 build-tools;33.0.2'
-          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android SDK using preinstalled tools
+        run: |
+          JAVA_HOME="$JAVA_HOME_17_X64" "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-33' 'build-tools;30.0.3' 'build-tools;33.0.2'
       - name: Build local runtime
         env:
           TVX_DEFAULT_SOURCE: ${{ vars.TVX_DEFAULT_SOURCE }}
