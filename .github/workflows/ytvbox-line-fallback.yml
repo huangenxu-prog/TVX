@@ -27,8 +27,8 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/ytvbox-tests"
           base=android/ytvbox/app/src/main/java/com/github/tvbox/osc/util
-          javac --release 8 -d "$RUNNER_TEMP/ytvbox-tests" "$base/LatestRequest.java" "${base}/LineFallback.java" "$base/SearchGroups.java" prototype/ytvbox-pilot/{LatestRequestTest,LineFallbackTest,FallbackPilot,SearchGroupsTest}.java
-          for t in LatestRequestTest LineFallbackTest FallbackPilot SearchGroupsTest; do
+          javac --release 8 -d "$RUNNER_TEMP/ytvbox-tests" "$base/LatestRequest.java" "${base}/LineFallback.java" "${base}/SearchGroups.java" "$base/SiteMatch.java" prototype/ytvbox-pilot/{LatestRequestTest,LineFallbackTest,FallbackPilot,SearchGroupsTest,SiteMatchTest}.java
+          for t in LatestRequestTest LineFallbackTest FallbackPilot SearchGroupsTest SiteMatchTest; do
             java -cp "$RUNNER_TEMP/ytvbox-tests" "$t"
           done
   android:
