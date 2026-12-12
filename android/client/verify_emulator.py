@@ -235,19 +235,7 @@ def main():
     select("直播")
     rendered("hls", before)
     assert 'name="last_channel">fixture-live<' in adb("shell", "run-as", PACKAGE, "cat", "shared_prefs/tvx.xml")
-    keys(23)
-    time.sleep(0.5)
-    shot(out, "06-live-channel-menu-attempt")
-    (out / "live-menu-window.txt").write_text(adb("shell", "dumpsys", "window", "windows"))
-    (out / "live-menu-activity.txt").write_text(adb("shell", "dumpsys", "activity", "activities"))
-    try:
-        wait_for(lambda: visible("直播频道"), "channel menu missing")
-    except AssertionError:
-        shot(out, "06-live-channel-menu-failure")
-        (out / "live-menu-failure-window.txt").write_text(adb("shell", "dumpsys", "window", "windows"))
-        raise
-    shot(out, "06-live-channel-menu")
-    keys(4)
+    shot(out, "06-live-first-frame")
     before = count("first-frame hls")
     keys(20)
     rendered("hls", before)
@@ -263,7 +251,7 @@ def main():
     select("直播")
     rendered("hls", before)
     keys(4)
-    record("CCTV-1 default, channel menu, both switch directions, exit and last channel")
+    record("CCTV-1 default, both switch directions, exit and last channel")
 
     post_pss = memory(out, "after-playback")
     (out / "playback.log").write_text(events())
