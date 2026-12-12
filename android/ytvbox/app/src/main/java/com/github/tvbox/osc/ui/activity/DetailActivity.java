@@ -152,6 +152,7 @@ public class DetailActivity extends BaseActivity {
     ViewGroup.LayoutParams windowsFull = null;
 
     private final List<Movie.Video> quickSearchData = new ArrayList<>();
+    private final List<Movie.Video> groupedSearchAlternatives = new ArrayList<>();
     private BroadcastReceiver pipActionReceiver;
     public static final String BROADCAST_ACTION = "VOD_CONTROL";
     public static final int BROADCAST_ACTION_PREV = 0;
@@ -857,6 +858,13 @@ public class DetailActivity extends BaseActivity {
         Intent intent = getIntent();
         if (intent != null && intent.getExtras() != null) {
             Bundle bundle = intent.getExtras();
+            Object alternatives = bundle.getSerializable("tvxSearchAlternatives");
+            if (alternatives instanceof List<?>) {
+                for (Object item : (List<?>) alternatives) {
+                    if (item instanceof Movie.Video && groupedSearchAlternatives.size() < 32)
+                        groupedSearchAlternatives.add((Movie.Video) item);
+                }
+            }
             loadDetail(bundle.getString("id", null), bundle.getString("sourceKey", ""));
         }
     }
