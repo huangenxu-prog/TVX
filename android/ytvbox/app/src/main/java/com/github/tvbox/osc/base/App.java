@@ -139,6 +139,9 @@ public class App extends MultiDexApplication {
     private void initParams() {
         // Hawk
         Hawk.init(this).build();
+        if (!com.github.tvbox.osc.BuildConfig.TVX_DEFAULT_SOURCE.isEmpty()) {
+            putDefault(HawkConfig.API_URL, com.github.tvbox.osc.BuildConfig.TVX_DEFAULT_SOURCE);
+        }
         Hawk.put(HawkConfig.DEBUG_OPEN, false);
 
         // 首页选项
