@@ -1,0 +1,71 @@
+name: TVX on-device ARM32 candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android/local/**'
+      - 'android/client/src/**'
+      - 'android/client/res/**'
+      - '.github/workflows/local-runtime.yml'
+permissions:
+  contents: read
+concurrency:
+  group: tvx-local-runtime
+  cancel-in-progress: true
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-33 build-tools;30.0.3 build-tools;33.0.2'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Build local runtime
+        env:
+          TVX_DEFAULT_SOURCE: ${{ vars.TVX_DEFAULT_SOURCE }}
+        run: bash android/local/build.sh
+      - name: Verify metadata and IJK availability
+        run: |
+          set -euo pipefail
+          APK=local-output/TVX-arm32-local-candidate.apk
+          TOOLS="$ANDROID_HOME/build-tools/33.0.2"
+          "$TOOLS/aapt" dump badging "$APK" | tee local-output/APK.badging.txt
+          grep -q "package: name='com.huangenxu.tvx'" local-output/APK.badging.txt
+          grep -q "sdkVersion:'23'" local-output/APK.badging.txt
+          grep -q "launchable-activity: name='com.huangenxu.tvx.MainActivity'" local-output/APK.badging.txt
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile("local-output/TVX-arm32-local-candidate.apk") as apk:
+              names=apk.namelist()
+              abis={p.split("/")[1] for p in names if p.startswith("lib/") and p.endswith(".so")}
+              assert abis=={"armeabi-v7a"},abis
+              for lib in ("libijkffmpeg.so","libijksdl.so","libplayer.so"):
+                  assert "lib/armeabi-v7a/"+lib in names,lib
+              assert "assets/TVBoxOS-LICENSE.txt" in names
+          PY
+          "$TOOLS/apksigner" verify --min-sdk-version 23 --verbose "$APK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TVX-local-unverified-build
+          path: |
+            local-output/TVX-arm32-local-candidate.apk
+            local-output/APK.badging.txt
+            local-output/SHA256SUMS.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TVX-local-corresponding-source
+          path: |
+            local-output/TVX-upstream.patch
+            local-output/TVX-upstream-source.tar.gz
+            local-output/TVX-overlay-source.tar.gz
+            local-output/UPSTREAM_COMMIT.txt
+            local-output/LICENSE-AGPL-3.0.txt
+          if-no-files-found: error
