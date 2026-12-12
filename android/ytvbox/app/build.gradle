@@ -32,12 +32,19 @@ if (!hasReleaseSigning && localSigningInfo.exists() && localKeystore.exists()) {
     usingLocalSigning = hasReleaseSigning
 }
 
+// Optional first-run configuration for an operator-authorized repository.
+// Leave empty for a standalone test build. Never include credentials in this URL.
+def tvxSource = (providers.gradleProperty("tvxDefaultSource").orNull ?: "").trim()
+if (tvxSource && !(tvxSource ==~ /https:\/\/[^\s"\\]+/)) {
+    throw new GradleException("tvxDefaultSource must be an HTTPS URL")
+}
+
 android {
     namespace 'com.github.tvbox.osc'
     compileSdk 36
 
     defaultConfig {
-        applicationId 'com.github.ytvbox.osc'
+        applicationId 'com.huangenxu.tvx.preview'
         // main 分支保持 Android 5.0(API 21) 兼容: 使用 media3 1.3.1 + nextlib 0.7.1。
         // 新 exo 软解(nextlib 1.11)要求 API 23, 仅在 live 分支使用。
         minSdkVersion 21
@@ -46,6 +53,7 @@ android {
         versionName "1.0.".concat(buildTime())
         // 「关于」里显示的编译时间(yyyyMMdd_HHmm, GMT+8)
         buildConfigField "String", "BUILD_TIME", "\"${buildTime()}\""
+        buildConfigField "String", "TVX_DEFAULT_SOURCE", groovy.json.JsonOutput.toJson(tvxSource)
         multiDexEnabled true
         //设置room的Schema的位置
         javaCompileOptions {
@@ -102,7 +110,7 @@ android {
 
         hisense {
             //海信的
-            applicationId 'com.github.ytvbox.osc.hisense'
+            applicationId 'com.huangenxu.tvx.preview.hisense'
             dimension = "brand"
         }
         normal {
