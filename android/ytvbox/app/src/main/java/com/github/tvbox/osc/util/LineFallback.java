@@ -31,18 +31,23 @@ public final class LineFallback {
     }
     public void reset() { identity = null; tried.clear(); }
     public Target next(String site, String vod, String flag, int index, Map<String,List<String>> lines) {
+        return next(site,vod,flag,index,lines,null);
+    }
+    public Target next(String site, String vod, String flag, int index, Map<String,List<String>> lines, SiteMatch.Work work) {
         if (site == null || vod == null || flag == null || lines == null) return null;
         List<String> current = lines.get(flag);
         if (current == null || index < 0 || index >= current.size()) return null;
         int ep = number(current.get(index));
-        if (ep < 1 || unique(current, ep) != index) return null;
-        List<String> key = Arrays.asList(site, vod, String.valueOf(ep));
+        String matchKey = work == null ? (ep > 0 && unique(current,ep)==index ? "episode:"+ep : null)
+                : SiteMatch.episodeKey(work,current,index);
+        if (matchKey == null) return null;
+        List<String> key = Arrays.asList(site, vod, matchKey);
         if (!key.equals(identity)) { reset(); identity = key; }
         tried.add(flag);
         if (tried.size() >= 4) return null;
         for (Map.Entry<String,List<String>> entry : lines.entrySet()) {
             if (entry.getKey() == null || tried.contains(entry.getKey())) continue;
-            int match = unique(entry.getValue(), ep);
+            int match = work == null ? unique(entry.getValue(),ep) : SiteMatch.indexFor(work,entry.getValue(),matchKey);
             if (match >= 0) {
                 tried.add(entry.getKey());
                 return new Target(entry.getKey(), match);
