@@ -30,6 +30,15 @@ public final class LineFallbackTest {
             check(t != null && t.flag.equals("l"+(i+1)), "bounded alternate order");
         }
         check(f.next("site","vod","l3",0,many) == null, "attempt ceiling");
+        com.github.tvbox.osc.util.SiteMatch.Work movie = new com.github.tvbox.osc.util.SiteMatch.Work("测试电影",2026,"电影","","","","");
+        Map<String,List<String>> films = new LinkedHashMap<>();
+        films.put("a", Arrays.asList("正片"));
+        films.put("trailer", Arrays.asList("预告"));
+        films.put("b", Arrays.asList("高清"));
+        f.reset();
+        t=f.next("site","film","a",0,films,movie);
+        check(t!=null && "b".equals(t.flag) && t.index==0,"same-site full film alternate");
+        check(f.next("site","film","b",0,films,movie)==null,"film no loop or trailer");
         System.out.println("LINE_FALLBACK_TEST_OK");
     }
 }
