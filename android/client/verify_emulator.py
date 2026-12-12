@@ -52,8 +52,13 @@ def focus(target):
         nodes = ui()
         current = next((n for n in nodes if n.get("focused") == "true"), None)
         matches = [n for n in nodes if n.get("focusable") == "true" and label(n) == target]
-        if current is None or not matches:
-            raise AssertionError(f"Missing focus or target {target!r}: {[label(n) for n in nodes]}")
+        if not matches:
+            raise AssertionError(f"Missing focusable target {target!r}: {[(label(n), n.get('focusable'), n.get('focused')) for n in nodes]}")
+        if current is None:
+            # A phone-style emulator may launch in touch mode. A real D-pad
+            # event exits touch mode; never use a tap to fake remote navigation.
+            keys(20)
+            continue
         if label(current) == target:
             return
         x, y = center(current)
@@ -134,6 +139,7 @@ def main():
     adb("shell", "input", "keyevent", "82")
     adb("shell", "am", "start", "-n", MAIN)
     wait_for(lambda: visible("测试影视 8"), "home cards did not render")
+    focus("测试影视 1")
     shot(out, "01-home")
     record("translated API 28 launch and 4×2 home" if args.translated_api28 else "API 23 ARM32 launch and 4×2 home")
     initial_pss = memory(out, "home")
