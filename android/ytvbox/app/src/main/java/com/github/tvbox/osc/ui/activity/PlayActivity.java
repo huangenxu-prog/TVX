@@ -662,9 +662,15 @@ public class PlayActivity extends BaseActivity {
 
     void errorWithRetry(String err, boolean finish) {
         if (!autoRetry()) {
+            final VodInfo failed = mVodInfo;
+            final String failedFlag = failed == null ? null : failed.playFlag;
+            final int failedIndex = failed == null ? -1 : failed.getplayIndex();
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    if (failed != mVodInfo || (failed != null &&
+                            (!java.util.Objects.equals(failedFlag, failed.playFlag) || failedIndex != failed.getplayIndex()))) return;
+                    if (tryAutomaticLine()) return;
                     if (finish) {
                         Toast.makeText(mContext, err, Toast.LENGTH_SHORT).show();
                         finish();
@@ -1315,6 +1321,7 @@ public class PlayActivity extends BaseActivity {
     private SourceBean sourceBean;
 
     public void playNext(boolean inProgress) {
+        lineFallback.reset();
         boolean hasNext = true;
         if (mVodInfo == null || mVodInfo.seriesMap.get(mVodInfo.playFlag) == null) {
             hasNext = false;
@@ -1339,6 +1346,7 @@ public class PlayActivity extends BaseActivity {
     }
 
     public void playPrevious() {
+        lineFallback.reset();
         boolean hasPre = true;
         if (mVodInfo == null || mVodInfo.seriesMap.get(mVodInfo.playFlag) == null) {
             hasPre = false;
@@ -1360,6 +1368,18 @@ public class PlayActivity extends BaseActivity {
             mVodInfo.playIndex--;
         }
         play(false);
+    }
+
+    private final com.github.tvbox.osc.util.VodLineFallback lineFallback = new com.github.tvbox.osc.util.VodLineFallback();
+
+    private boolean tryAutomaticLine() {
+        if (isFinishing() || mVideoView == null || sourceBean == null || !sourceBean.isChangeable()) return false;
+        com.github.tvbox.osc.util.VodLineFallback.Selection next = lineFallback.next(mVodInfo);
+        if (next == null || !next.apply(mVodInfo)) return false;
+        autoRetryCount = 0;
+        EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_VOD_LINE_FALLBACK, next));
+        play(false);
+        return true;
     }
 
     private int autoRetryCount = 0;
