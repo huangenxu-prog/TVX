@@ -567,6 +567,7 @@ public class DetailActivity extends BaseActivity {
             insertVod(firstsourceKey, vodInfo);
             bundle.putString("sourceKey", sourceKey);
             bundle.putSerializable("VodInfo", vodInfo);
+            bundle.putSerializable("tvxSearchAlternatives", new ArrayList<>(groupedSearchAlternatives));
             if (showPreview) {
                 if (previewVodInfo == null || !java.util.Objects.equals(previewVodInfo.id, vodInfo.id)
                         || !java.util.Objects.equals(previewVodInfo.sourceKey, vodInfo.sourceKey)) {
@@ -891,6 +892,41 @@ public class DetailActivity extends BaseActivity {
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void refresh(RefreshEvent event) {
+        if (event.type == RefreshEvent.TYPE_VOD_SITE_FALLBACK) {
+            if (!(event.obj instanceof com.github.tvbox.osc.util.VodSiteFallback.Change)) return;
+            com.github.tvbox.osc.util.VodSiteFallback.Change change = (com.github.tvbox.osc.util.VodSiteFallback.Change) event.obj;
+            if (!change.appliesTo(vodInfo)) return;
+            sourceViewModel.cancelDetail();
+            Movie.Video previous = new Movie.Video();
+            previous.sourceKey=vodInfo.sourceKey; previous.id=vodInfo.id; previous.name=vodInfo.name;
+            groupedSearchAlternatives.add(previous);
+            if (groupedSearchAlternatives.size()>32) groupedSearchAlternatives.remove(0);
+            vodInfo = (VodInfo) change.next.clone();
+            previewVodInfo = null;
+            sourceKey = vodInfo.sourceKey; firstsourceKey = sourceKey; vodId = vodInfo.id;
+            preFlag = vodInfo.playFlag;
+            mVideo = new Movie.Video();
+            mVideo.id=vodId; mVideo.sourceKey=sourceKey; mVideo.name=vodInfo.name;
+            mVideo.year=vodInfo.year; mVideo.type=vodInfo.type; mVideo.pic=vodInfo.pic;
+            mVideo.area=vodInfo.area; mVideo.lang=vodInfo.lang; mVideo.actor=vodInfo.actor;
+            mVideo.director=vodInfo.director; mVideo.des=vodInfo.des;
+            tvName.setText(vodInfo.name);
+            setTextShow(tvSite, getString(R.string.det_source), ApiConfig.get().getSource(sourceKey).getName());
+            setTextShow(tvYear, getString(R.string.det_year), vodInfo.year == 0 ? "" : String.valueOf(vodInfo.year));
+            setTextShow(tvArea, getString(R.string.det_area), vodInfo.area);
+            setTextShow(tvLang, getString(R.string.det_lang), vodInfo.lang);
+            setTextShow(tvType, getString(R.string.det_type), vodInfo.type);
+            setTextShow(tvActor, getString(R.string.det_actor), vodInfo.actor);
+            setTextShow(tvDirector, getString(R.string.det_dir), vodInfo.director);
+            setTextShow(tvDes, getString(R.string.det_des), removeHtmlTag(vodInfo.des));
+            if (!TextUtils.isEmpty(vodInfo.pic)) ImgUtil.load(vodInfo.pic, ivThumb, 14);
+            else ivThumb.setImageResource(R.drawable.img_loading_placeholder);
+            tvCollect.setText(RoomDataManger.isVodCollect(sourceKey,vodId) ? getString(R.string.det_fav_star) : getString(R.string.det_fav_unstar));
+            seriesFlagAdapter.setNewData(vodInfo.seriesFlags);
+            refreshList(); updateSortButtonText();
+            insertVod(firstsourceKey,vodInfo);
+            return;
+        }
         if (event.type == RefreshEvent.TYPE_VOD_LINE_FALLBACK) {
             if (!(event.obj instanceof com.github.tvbox.osc.util.VodLineFallback.Selection)) return;
             com.github.tvbox.osc.util.VodLineFallback.Selection selection = (com.github.tvbox.osc.util.VodLineFallback.Selection) event.obj;
