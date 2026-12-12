@@ -644,6 +644,7 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void errorWithRetry(String err, boolean finish) {
+        if (siteFallback != null && siteFallback.pending()) return;
         if (!autoRetry()) {
             final VodInfo failed = mVodInfo;
             final String failedFlag = failed == null ? null : failed.playFlag;
@@ -655,6 +656,7 @@ public class PlayFragment extends BaseLazyFragment {
                     if (failed != mVodInfo || (failed != null &&
                             (!java.util.Objects.equals(failedFlag, failed.playFlag) || failedIndex != failed.getplayIndex()))) return;
                     if (tryAutomaticLine()) return;
+                    if (tryAutomaticSite(err, finish)) return;
                     if (finish) {
                         Toast.makeText(mContext, err, Toast.LENGTH_SHORT).show();
                     } else {
@@ -959,11 +961,13 @@ public class PlayFragment extends BaseLazyFragment {
     private void initViewModel() {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
         sourceViewModel.playResult.observeForever(mObserverPlayResult);
+        siteFallback = new com.github.tvbox.osc.util.VodSiteFallback(sourceViewModel);
     }
 
     private final Observer<JSONObject> mObserverPlayResult= new Observer<JSONObject>() {
         @Override
         public void onChanged(JSONObject info) {
+            if (siteFallback != null && siteFallback.pending()) return;
             if (info != null) {
                 try {
                     progressKey = info.optString("proKey", null);
@@ -1068,6 +1072,7 @@ public class PlayFragment extends BaseLazyFragment {
         mVodInfo = (VodInfo) bundle.getSerializable("VodInfo");
         sourceKey = bundle.getString("sourceKey");
         sourceBean = ApiConfig.get().getSource(sourceKey);
+        if (siteFallback != null) siteFallback.configure(bundle,mVodInfo);
         initPlayerCfg();
         play(false);
     }
@@ -1176,6 +1181,7 @@ public class PlayFragment extends BaseLazyFragment {
         }
         //手动注销
         sourceViewModel.playResult.removeObserver(mObserverPlayResult);
+        if (siteFallback != null) siteFallback.close();
         EventBus.getDefault().unregister(this);
         if (mVideoView != null) {
             mVideoView.release();
@@ -1199,6 +1205,7 @@ public class PlayFragment extends BaseLazyFragment {
 
     public void playNext(boolean inProgress) {
         lineFallback.reset();
+        if (siteFallback != null) siteFallback.reset();
         boolean hasNext = true;
         if (mVodInfo == null || mVodInfo.seriesMap.get(mVodInfo.playFlag) == null) {
             hasNext = false;
@@ -1226,6 +1233,7 @@ public class PlayFragment extends BaseLazyFragment {
 
     public void playPrevious() {
         lineFallback.reset();
+        if (siteFallback != null) siteFallback.reset();
         boolean hasPre = true;
         if (mVodInfo == null || mVodInfo.seriesMap.get(mVodInfo.playFlag) == null) {
             hasPre = false;
@@ -1247,6 +1255,41 @@ public class PlayFragment extends BaseLazyFragment {
             mVodInfo.playIndex--;
         }
         play(false);
+    }
+
+    private com.github.tvbox.osc.util.VodSiteFallback siteFallback;
+
+    private boolean tryAutomaticSite(String err, boolean finish) {
+        if (siteFallback == null || sourceBean == null || !sourceBean.isChangeable() || mVideoView == null || !isAdded()) return false;
+        boolean started = siteFallback.start(mVodInfo, new com.github.tvbox.osc.util.VodSiteFallback.Callback() {
+            @Override public void selected(VodInfo previous, VodInfo next) {
+                if (mVodInfo != previous || mVideoView == null || !isAdded()) return;
+                SourceBean replacement = ApiConfig.get().getSource(next.sourceKey);
+                if (replacement == null) { exhausted(); return; }
+                mVodInfo = next;
+                sourceKey = next.sourceKey;
+                sourceBean = replacement;
+                autoRetryCount = 0;
+                lineFallback.reset();
+                EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_VOD_SITE_FALLBACK,
+                        new com.github.tvbox.osc.util.VodSiteFallback.Change(previous,next)));
+                initPlayerCfg();
+                play(false);
+            }
+            @Override public void exhausted() {
+                if (mVideoView == null || !isAdded()) return;
+                if (finish) {
+                    Toast.makeText(mContext, err, Toast.LENGTH_SHORT).show();
+                    
+                } else setTip(err, false, true);
+            }
+        });
+        if (started) {
+            stopParse();
+            if (mVideoView != null) mVideoView.release();
+            setTip("正在查找同集备用片源", true, false);
+        }
+        return started;
     }
 
     private final com.github.tvbox.osc.util.VodLineFallback lineFallback = new com.github.tvbox.osc.util.VodLineFallback();
@@ -1315,6 +1358,7 @@ public class PlayFragment extends BaseLazyFragment {
         }
     }
     public void play(boolean reset) {
+        if (siteFallback != null) siteFallback.cancel();
     	if (mVodInfo == null) return;
         VodInfo.VodSeries vs = mVodInfo.seriesMap.get(mVodInfo.playFlag).get(mVodInfo.getplayIndex());
         EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH, mVodInfo.getplayIndex()));
