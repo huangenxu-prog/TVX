@@ -25,6 +25,14 @@ public final class SiteMatch {
             this.area=area; this.language=language;
         }
     }
+    /** Only a prefilter for sparse search results; full details must pass sameWork. */
+    public static boolean mayBeWork(Work a, Work b) {
+        return a != null && b != null && knownEqual(a.title,b.title)
+                && (b.year <= 0 || a.year == b.year)
+                && noConflict(a.type,b.type) && noConflict(a.actor,b.actor)
+                && noConflict(a.director,b.director) && noConflict(a.area,b.area)
+                && noConflict(a.language,b.language);
+    }
     public static boolean sameWork(Work a, Work b) {
         return a != null && b != null && a.year > 0 && a.year == b.year
                 && knownEqual(a.title,b.title) && knownEqual(a.type,b.type)
