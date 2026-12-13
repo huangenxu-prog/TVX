@@ -10,6 +10,7 @@ import com.github.catvod.utils.Local;
 import com.github.tvbox.osc.base.App;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.MD5;
+import com.github.tvbox.osc.util.LatestRequest;
 import com.lzy.okgo.OkGo;
 
 import org.json.JSONObject;
@@ -34,6 +35,8 @@ public class JarLoader {
     private final String namespace;
     private final ConcurrentHashMap<String, String> siteJarKeys = new ConcurrentHashMap<>();
     private volatile String recentJarKey = "";
+    private final LatestRequest lifecycle = new LatestRequest();
+    private volatile boolean closed;
 
     public JarLoader() { this(""); }
 
@@ -45,18 +48,49 @@ public class JarLoader {
      * @param cache
      */
     public boolean load(String cache) {
-        recentJarKey = "main";
-        return loadClassLoader(cache, recentJarKey);
+        long generation = lifecycle.current();
+        if (closed || !lifecycle.commit(generation, () -> recentJarKey = "main")) return false;
+        return loadClassLoader(cache, "main", generation);
     }
 
     public void clear() {
-        spiders.clear();
-        proxyMethods.clear();
-        siteJarKeys.clear();
-        classLoaders.clear();
+        synchronized (lifecycle) {
+            lifecycle.invalidate();
+            spiders.clear();
+            proxyMethods.clear();
+            siteJarKeys.clear();
+            classLoaders.clear();
+            recentJarKey = "";
+        }
     }
 
-    private boolean loadClassLoader(String jar, String key) {
+    /** Permanently retire a discarded secondary repository's JAR loader. */
+    public void close() {
+        synchronized (lifecycle) {
+            closed = true;
+            clear();
+        }
+    }
+
+    private boolean current(long generation) {
+        return !closed && lifecycle.isCurrent(generation);
+    }
+
+    private boolean publishLoaded(long generation, String key, DexClassLoader loader, Method proxy) {
+        if (closed) return false;
+        return lifecycle.commit(generation, () -> {
+            classLoaders.put(key, loader);
+            if (proxy != null) proxyMethods.put(key, proxy);
+            else proxyMethods.remove(key);
+        });
+    }
+
+    private boolean publishSpider(long generation, String key, Spider spider) {
+        return !closed && lifecycle.commit(generation, () -> spiders.put(key, spider));
+    }
+
+    private boolean loadClassLoader(String jar, String key, long generation) {
+        if (!current(generation) || Thread.currentThread().isInterrupted()) return false;
         if (classLoaders.containsKey(key)){
             Log.i("JarLoader", "echo-loadClassLoader jar缓存: " + key);
             return true;
@@ -68,7 +102,9 @@ public class JarLoader {
                 cacheDir.mkdirs();
             final DexClassLoader classLoader = new DexClassLoader(jar, cacheDir.getAbsolutePath(), null, App.getInstance().getClassLoader());
             int count = 0;
+            Method proxyMethod = null;
             do {
+                if (!current(generation) || Thread.currentThread().isInterrupted()) return false;
                 try {
                     final Class<?> classInit = classLoader.loadClass("com.github.catvod.spider.Init");
                     if (classInit != null) {
@@ -87,7 +123,17 @@ public class JarLoader {
                         initThread.start();
                         // Init 可能做网络初始化 (下载域名配置等), 最多等 90s;
                         // 超时则让启动流程继续, Init 在后台自行完成或失败
-                        initThread.join(90_000);
+                        try {
+                            initThread.join(90_000);
+                        } catch (InterruptedException interrupted) {
+                            initThread.interrupt();
+                            Thread.currentThread().interrupt();
+                            return false;
+                        }
+                        if (!current(generation)) {
+                            initThread.interrupt();
+                            return false;
+                        }
                         if (initThread.isAlive()) {
                             System.err.println("YJar Init.invoke timeout 90s, proceed without it");
                         }
@@ -95,8 +141,7 @@ public class JarLoader {
                         success = true;
                         try {
                             Class<?> proxy = classLoader.loadClass("com.github.catvod.spider.Proxy");
-                            Method proxyMethod = proxy.getMethod("proxy", Map.class);
-                            proxyMethods.put(key, proxyMethod);
+                            proxyMethod = proxy.getMethod("proxy", Map.class);
                         } catch (Throwable th) {
                             // 可以记录错误日志
                             th.printStackTrace();
@@ -104,22 +149,24 @@ public class JarLoader {
                         break;
                     }
                     Thread.sleep(200);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return false;
                 } catch (Throwable th) {
                     th.printStackTrace();
                 }
                 count++;
             } while (count < 2);
 
-            if (success) {
-                classLoaders.put(key, classLoader);
-            }
+            if (success) return publishLoaded(generation, key, classLoader, proxyMethod);
         } catch (Throwable th) {
             th.printStackTrace();
         }
-        return success;
+        return false;
     }
 
-    private DexClassLoader loadJarInternal(String jar, String md5, String key) {
+    private DexClassLoader loadJarInternal(String jar, String md5, String key, long generation) {
+        if (!current(generation) || Thread.currentThread().isInterrupted()) return null;
         if (classLoaders.containsKey(key)){
             Log.i("JarLoader", "echo-loadJarInternal jar缓存: " + key);
             return classLoaders.get(key);
@@ -127,7 +174,7 @@ public class JarLoader {
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/csp/" + key + ".jar");
         if (!md5.isEmpty()) {
             if (cache.exists() && MD5.getFileMd5(cache).equalsIgnoreCase(md5)) {
-                if(loadClassLoader(cache.getAbsolutePath(), key)){
+                if(loadClassLoader(cache.getAbsolutePath(), key, generation)){
                     return classLoaders.get(key);
                 }else {
                     return null;
@@ -135,7 +182,7 @@ public class JarLoader {
             }
         }else {
             if (cache.exists() && !FileUtils.isWeekAgo(cache)) {
-                if(loadClassLoader(cache.getAbsolutePath(), key)){
+                if(loadClassLoader(cache.getAbsolutePath(), key, generation)){
                     return classLoaders.get(key);
                 }
             }
@@ -152,12 +199,13 @@ public class JarLoader {
                     int length;
                     while ((length = is.read(buffer)) > 0) os.write(buffer, 0, length);
                 }
-                if ((!md5.isEmpty() && !MD5.getFileMd5(download).equalsIgnoreCase(md5))
+                if (!current(generation) || Thread.currentThread().isInterrupted()
+                        || (!md5.isEmpty() && !MD5.getFileMd5(download).equalsIgnoreCase(md5))
                         || !download.renameTo(cache)) return null;
             } finally {
                 download.delete();
             }
-            loadClassLoader(cache.getAbsolutePath(), key);
+            loadClassLoader(cache.getAbsolutePath(), key, generation);
             return classLoaders.get(key);
         } catch (Throwable e) {
             e.printStackTrace();
@@ -166,9 +214,12 @@ public class JarLoader {
     }
 
     public Spider getSpider(String key, String cls, String ext, String jar) {
-        if (spiders.containsKey(key)) {
+        long generation = lifecycle.current();
+        if (!current(generation)) return new SpiderNull();
+        Spider cached = spiders.get(key);
+        if (cached != null && current(generation)) {
             Log.i("JarLoader", "echo-getSpider spider缓存: " + key);
-            return spiders.get(key);
+            return cached;
         }
         String clsKey = cls.replace("csp_", "");
         String jarUrl = "";
@@ -182,11 +233,13 @@ public class JarLoader {
             jarKey = MD5.string2MD5(jarUrl + namespace);
             jarMd5 = urls.length > 1 ? urls[1].trim() : "";
         }
-        recentJarKey = jarKey;
-        siteJarKeys.put(key, jarKey);
-        assert jarKey != null;
-        DexClassLoader classLoader = jarKey.equals("main")? classLoaders.get("main"):loadJarInternal(jarUrl, jarMd5, jarKey);
-        if (classLoader == null) return new SpiderNull();
+        if (!current(generation) || !lifecycle.commit(generation, () -> {
+            recentJarKey = jarKey;
+            siteJarKeys.put(key, jarKey);
+        })) return new SpiderNull();
+        DexClassLoader classLoader = jarKey.equals("main") ? classLoaders.get("main")
+                : loadJarInternal(jarUrl, jarMd5, jarKey, generation);
+        if (classLoader == null || !current(generation)) return new SpiderNull();
         try {
             Log.i("JarLoader", "echo-getSpider 加载spider: " + key);
             Spider sp = (Spider) classLoader.loadClass("com.github.catvod.spider." + clsKey).newInstance();
@@ -196,8 +249,10 @@ public class JarLoader {
             sp.net = new Net();
             sp.local = new Local(key);
             sp.init(App.getInstance(), ext);
-            spiders.put(key, sp);
-            return sp;
+            if (publishSpider(generation, key, sp)) return sp;
+            // Init finished after its owner was discarded. Never publish this stale instance.
+            try { sp.cancelByTag(); sp.destroy(); } catch (Throwable ignored) { }
+            return new SpiderNull();
         } catch (Throwable th) {
             th.printStackTrace();
         }

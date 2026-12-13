@@ -395,6 +395,7 @@ public class ApiConfig {
         jarRequests.invalidate();
         OkGo.getInstance().cancelTag(configRequestTag);
         OkGo.getInstance().cancelTag(jarRequestTag);
+        jarLoader.close();
         jarExecutor.shutdownNow();
         clearLoader();
     }

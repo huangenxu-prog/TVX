@@ -379,6 +379,38 @@ public final class Preview2Acceptance extends Instrumentation {
                 }), 60000, "history detail did not restore registered source owner");
                 close(detail);
             });
+            runCase("loader_lifecycle", () -> {
+                Class<?> loaderType = loader.loadClass("com.github.catvod.crawler.JarLoader");
+                Class<?> spiderType = loader.loadClass("com.github.catvod.crawler.Spider");
+                Class<?> epochType = loader.loadClass(APP + "util.LatestRequest");
+                Object owner = loaderType.getConstructor(String.class).newInstance("tvx@fixture");
+                Object epoch = read(owner, "lifecycle");
+                Method current = epochType.getMethod("current");
+                Method publishLoaded = loaderType.getDeclaredMethod("publishLoaded", long.class, String.class,
+                        dalvik.system.DexClassLoader.class, Method.class);
+                Method publishSpider = loaderType.getDeclaredMethod("publishSpider", long.class, String.class, spiderType);
+                publishLoaded.setAccessible(true);
+                publishSpider.setAccessible(true);
+                dalvik.system.DexClassLoader dex = new dalvik.system.DexClassLoader(
+                        getTargetContext().getApplicationInfo().sourceDir,
+                        getTargetContext().getCodeCacheDir().getAbsolutePath(), null, loader);
+                Object spider = loader.loadClass("com.github.catvod.crawler.SpiderNull").newInstance();
+                long first = (Long) current.invoke(epoch);
+                check((Boolean) publishLoaded.invoke(owner, first, "fixture", dex, null), "initial JAR publication failed");
+                check((Boolean) publishSpider.invoke(owner, first, "fixture", spider), "initial spider publication failed");
+                loaderType.getMethod("clear").invoke(owner);
+                check(!(Boolean) publishLoaded.invoke(owner, first, "stale", dex, null), "retired JAR republished");
+                check(!(Boolean) publishSpider.invoke(owner, first, "stale", spider), "retired spider republished");
+                check(((java.util.Map<?, ?>) read(owner, "classLoaders")).isEmpty(), "stale JAR map entry");
+                check(((java.util.Map<?, ?>) read(owner, "spiders")).isEmpty(), "stale spider map entry");
+                long next = (Long) current.invoke(epoch);
+                check((Boolean) publishLoaded.invoke(owner, next, "next", dex, null), "clear prevented valid new generation");
+                loaderType.getMethod("close").invoke(owner);
+                long closed = (Long) current.invoke(epoch);
+                check(!(Boolean) publishLoaded.invoke(owner, closed, "closed", dex, null), "closed loader republished JAR");
+                check(!(Boolean) publishSpider.invoke(owner, closed, "closed", spider), "closed loader republished spider");
+                check(((java.util.Map<?, ?>) read(owner, "classLoaders")).isEmpty(), "closed loader retained JAR");
+            });
             boolean passed = !report.containsKey("failed");
             finish(passed ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report);
         } catch (Throwable error) {
