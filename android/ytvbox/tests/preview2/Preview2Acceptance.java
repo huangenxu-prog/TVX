@@ -411,6 +411,79 @@ public final class Preview2Acceptance extends Instrumentation {
                 check(!(Boolean) publishSpider.invoke(owner, closed, "closed", spider), "closed loader republished spider");
                 check(((java.util.Map<?, ?>) read(owner, "classLoaders")).isEmpty(), "closed loader retained JAR");
             });
+            runCase("real_crawler", () -> {
+                Class<?> registryType = loader.loadClass(APP + "api.VodRepositories");
+                Class<?> callbackType = loader.loadClass(APP + "api.VodRepositories$Callback");
+                Class<?> sourceType = loader.loadClass(APP + "bean.SourceBean");
+                Class<?> spiderType = loader.loadClass("com.github.catvod.crawler.Spider");
+                Class<?> configType = loader.loadClass(APP + "api.ApiConfig");
+                Object registry = main(registryType::newInstance);
+                Method replace = registryType.getDeclaredMethod("replace", List.class);
+                Method owner = registryType.getDeclaredMethod("owner", String.class);
+                replace.setAccessible(true);
+                owner.setAccessible(true);
+                Method load = registryType.getMethod("load", String.class, callbackType);
+                Method getCsp = configType.getMethod("getCSP", sourceType);
+                Object previous = null;
+                Object previousOwner = null;
+                Object previousSite = null;
+                try {
+                    for (int cycle = 0; cycle < 2; cycle++) {
+                        String id = main(() -> {
+                            replace.invoke(registry, java.util.Collections.singletonList(base + "/crawler-fixture"));
+                            return (String) ((List<?>) registryType.getMethod("ids").invoke(registry)).get(0);
+                        });
+                        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                        java.util.concurrent.atomic.AtomicReference<List<?>> sites =
+                                new java.util.concurrent.atomic.AtomicReference<>();
+                        Object callback = java.lang.reflect.Proxy.newProxyInstance(loader,
+                                new Class<?>[]{callbackType}, (proxy, method, args) -> {
+                                    if ("complete".equals(method.getName())) {
+                                        sites.set((List<?>) args[0]); done.countDown();
+                                    }
+                                    return null;
+                                });
+                        main(() -> { load.invoke(registry, id, callback); return null; });
+                        check(done.await(40, java.util.concurrent.TimeUnit.SECONDS), "real JAR load timeout");
+                        check(sites.get() != null && sites.get().size() == 1, "real JAR site not loaded");
+                        Object site = sites.get().get(0);
+                        Object config = main(() -> owner.invoke(registry, id + ":crawler"));
+                        check(config != null, "real JAR owner missing");
+                        Object crawler = getCsp.invoke(config, site);
+                        check("com.github.catvod.spider.Fixture".equals(crawler.getClass().getName()),
+                                "real JAR returned a placeholder spider");
+                        check(crawler == getCsp.invoke(config, site), "crawler instance not reused");
+                        check(crawler != previous, "retired crawler instance reused");
+                        if (previousOwner != null) {
+                            Object closed = getCsp.invoke(previousOwner, previousSite);
+                            check("com.github.catvod.crawler.SpiderNull".equals(closed.getClass().getName()),
+                                    "retired owner still creates spiders");
+                        }
+                        String search = (String) spiderType.getMethod("searchContent", String.class, boolean.class)
+                                .invoke(crawler, "TVX Fixture crawler", false);
+                        check("crawler".equals(new JSONObject(search).getJSONArray("list").getJSONObject(0)
+                                .getString("vod_id")), "crawler search failed");
+                        String detail = (String) spiderType.getMethod("detailContent", List.class)
+                                .invoke(crawler, java.util.Collections.singletonList("crawler"));
+                        check(new JSONObject(detail).getJSONArray("list").getJSONObject(0)
+                                .getString("vod_play_url").contains("fixture.mp4"), "crawler detail failed");
+                        String player = (String) spiderType.getMethod("playerContent", String.class, String.class, List.class)
+                                .invoke(crawler, "line1", base + "/fixture.mp4", java.util.Collections.emptyList());
+                        check((base + "/fixture.mp4").equals(new JSONObject(player).getString("url")),
+                                "crawler player URL failed");
+                        java.util.HashMap<String, String> params = new java.util.HashMap<>();
+                        params.put("siteKey", id + ":crawler");
+                        Object[] proxy = (Object[]) configType.getMethod("proxyLocal", java.util.Map.class)
+                                .invoke(config, params);
+                        check(proxy != null && Integer.valueOf(200).equals(proxy[0]), "crawler proxy failed");
+                        previous = crawler;
+                        previousOwner = config;
+                        previousSite = site;
+                    }
+                } finally {
+                    main(() -> { replace.invoke(registry, java.util.Collections.emptyList()); return null; });
+                }
+            });
             boolean passed = !report.containsKey("failed");
             finish(passed ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report);
         } catch (Throwable error) {

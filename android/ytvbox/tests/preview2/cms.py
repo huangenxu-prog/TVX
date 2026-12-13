@@ -31,6 +31,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(self.config("discovery-extra", ("extra",)))
         if uri.path == "/offline":
             return self.reply({}, 503)
+        if uri.path == "/crawler-fixture":
+            return self.reply({"spider": base + "/fixture.jar",
+                               "sites": [{"key": "crawler", "name": "Controlled real JAR",
+                                          "type": 3, "api": "csp_Fixture", "ext": base}]})
+        if uri.path == "/fixture.jar" and self.server.crawler is not None:
+            return self.write_bytes(self.server.crawler.read_bytes(), "application/java-archive", 200)
         if uri.path == "/mixed-broken-jar":
             config = self.config("mixed", ("http",))
             config["sites"].append({"key": "crawler", "name": "Unavailable test crawler",
@@ -136,10 +142,12 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     cli = ArgumentParser()
     cli.add_argument("--media", type=Path, required=True)
+    cli.add_argument("--crawler", type=Path)
     cli.add_argument("--port", type=int, default=8877)
     cli.add_argument("--base", default="http://10.0.2.2:8877")
     args = cli.parse_args()
     server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     server.base = args.base
     server.media = args.media
+    server.crawler = args.crawler
     server.serve_forever()

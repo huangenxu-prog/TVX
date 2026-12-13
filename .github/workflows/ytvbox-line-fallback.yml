@@ -135,6 +135,13 @@ jobs:
             "$tools/apksigner" sign --ks "$tmp/test.jks" --ks-key-alias tvx-test --ks-pass pass:android --key-pass pass:android --out "$output" "$input"
             "$tools/apksigner" verify --min-sdk-version 23 "$output"
           done
+          # Build a controlled, test-only DEX JAR. The host ABI stub is compile-only.
+          mkdir -p "$tmp/crawler-stub" "$tmp/crawler-classes" "$tmp/crawler-dex"
+          javac --release 8 -classpath "$sdk/platforms/android-28/android.jar" -d "$tmp/crawler-stub" "$harness/crawler-stub/Spider.java"
+          javac --release 8 -classpath "$sdk/platforms/android-28/android.jar:$tmp/crawler-stub" -d "$tmp/crawler-classes" "$harness"/crawler/*.java
+          mapfile -t crawler_classes < <(find "$tmp/crawler-classes" -name '*.class')
+          "$tools/d8" --min-api 23 --lib "$sdk/platforms/android-28/android.jar" --classpath "$tmp/crawler-stub" --output "$tmp/crawler-dex" "${crawler_classes[@]}"
+          jar cf "$tmp/fixture.jar" -C "$tmp/crawler-dex" classes.dex
           # Only the copies above are re-signed; the distribution artifact is unchanged.
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y ffmpeg libpulse0 libgl1 libegl1 libxkbcommon0 libxcb1 libx11-6 libxcomposite1 libxi6 libxtst6 libnss3 libasound2t64
@@ -149,7 +156,7 @@ jobs:
           test -s "$ANDROID_AVD_HOME/tvx_preview2.ini"
           "$ANDROID_HOME/emulator/emulator" -list-avds | tee preview2-evidence/avds.txt
           grep -Fxq tvx_preview2 preview2-evidence/avds.txt
-          python3 -u android/ytvbox/tests/preview2/cms.py --media "$tmp/fixture.mp4" >preview2-evidence/cms.log 2>&1 &
+          python3 -u android/ytvbox/tests/preview2/cms.py --media "$tmp/fixture.mp4" --crawler "$tmp/fixture.jar" >preview2-evidence/cms.log 2>&1 &
           fixture_pid=$!
           if [ -c /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi
           "$ANDROID_HOME/emulator/emulator" -accel-check >preview2-evidence/accel.txt 2>&1 || true
@@ -186,7 +193,7 @@ jobs:
           from pathlib import Path
           import re
           text = Path("preview2-evidence/instrumentation.txt").read_text()
-          cases = ["discovery", "line", "site", "repository", "timeout", "resume_and_pause", "exit", "search", "fast_search", "local_config", "crawler_budget", "wide_directory", "live_line", "history_owner", "loader_lifecycle"]
+          cases = ["discovery", "line", "site", "repository", "timeout", "resume_and_pause", "exit", "search", "fast_search", "local_config", "crawler_budget", "wide_directory", "live_line", "history_owner", "loader_lifecycle", "real_crawler"]
           for case in cases:
               assert re.search(r"^INSTRUMENTATION_RESULT: " + re.escape(case) + r"=PASS\s*$", text, re.M), case
           assert re.search(r"^INSTRUMENTATION_RESULT: setup=PASS api=", text, re.M), "setup"
