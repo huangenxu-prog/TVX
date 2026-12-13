@@ -206,8 +206,21 @@ public final class VodRepositories {
                     if (!entry.heavy || config.getSpider().isEmpty()) done(true);
                     else config.loadJar(false, config.getSpider(), new ApiConfig.LoadConfigCallback() {
                         @Override public void success() { done(true); }
-                        @Override public void retry() { done(false); }
-                        @Override public void error(String message) { done(false); }
+
+                        private void failed() {
+                            main.post(() -> {
+                                if (entry.loading != config || !entries.contains(entry)) return;
+                                // A terminal JAR error must not discard unrelated HTTP sources.
+                                // Do not do this on timeout: a loader may still be executing Init.
+                                boolean retained = config.retainHttpSitesWithoutCrawler();
+                                if (retained) entry.heavy = false;
+                                main.removeCallbacks(timeout);
+                                finish(entry, config, retained);
+                            });
+                        }
+
+                        @Override public void retry() { failed(); }
+                        @Override public void error(String message) { failed(); }
                     });
                 });
             }

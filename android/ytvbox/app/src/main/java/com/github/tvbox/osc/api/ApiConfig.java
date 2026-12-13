@@ -399,7 +399,16 @@ public class ApiConfig {
     }
 
     /** jar 下载/加载/初始化专用单线程池: Init 可能阻塞数十秒, 不能占用调用线程 (尤其主线程)。 */
-    private final ExecutorService jarExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService jarExecutor = newJarExecutor();
+
+    private static ExecutorService newJarExecutor() {
+        java.util.concurrent.ThreadPoolExecutor executor = new java.util.concurrent.ThreadPoolExecutor(
+                1, 1, 30L, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<Runnable>());
+        // Loaded repository metadata can remain referenced without one permanent thread per owner.
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
 
     public void loadJar(boolean useCache, String spider, LoadConfigCallback callback) {
         // 缓存命中时原逻辑会在调用线程 (通常是主线程) 同步执行 jarLoader.load,

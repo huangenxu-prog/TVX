@@ -26,6 +26,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(self.config("discovery-extra", ("extra",)))
         if uri.path == "/offline":
             return self.reply({}, 503)
+        if uri.path == "/mixed-broken-jar":
+            config = self.config("mixed", ("http",))
+            config["sites"].append({"key": "crawler", "name": "Unavailable test crawler",
+                                    "type": 3, "api": "csp_Fixture"})
+            config["spider"] = base + "/missing-fixture.jar"
+            return self.reply(config)
         if uri.path == "/light-declared-jar":
             config = self.config("light", ("http",))
             config["spider"] = base + "/missing-fixture.jar"
