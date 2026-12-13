@@ -37,6 +37,13 @@ public class JarLoader {
     private volatile String recentJarKey = "";
     private final LatestRequest lifecycle = new LatestRequest();
     private volatile boolean closed;
+    // Plugin cleanup can perform I/O. Never run it on the TV UI thread, and
+    // bound the number of workers and queued tasks even for defective plugins.
+    private static final java.util.concurrent.ThreadPoolExecutor cleanupExecutor =
+            new java.util.concurrent.ThreadPoolExecutor(2, 2, 30L,
+                    java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.ArrayBlockingQueue<Runnable>(64));
+    static { cleanupExecutor.allowCoreThreadTimeOut(true); }
 
     public JarLoader() { this(""); }
 
@@ -66,9 +73,25 @@ public class JarLoader {
 
     /** Permanently retire a discarded secondary repository's JAR loader. */
     public void close() {
+        final java.util.List<Spider> released;
         synchronized (lifecycle) {
+            if (closed) return;
             closed = true;
+            released = new java.util.ArrayList<>(spiders.values());
             clear();
+        }
+        if (released.isEmpty()) return;
+        try {
+            cleanupExecutor.execute(() -> {
+                for (Spider spider : released) {
+                    try { spider.cancelByTag(); }
+                    catch (Throwable error) { Log.w("JarLoader", "Crawler cancellation failed", error); }
+                    try { spider.destroy(); }
+                    catch (Throwable error) { Log.w("JarLoader", "Crawler cleanup failed", error); }
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException exhausted) {
+            Log.w("JarLoader", "Crawler cleanup queue full; owner references already cleared");
         }
     }
 

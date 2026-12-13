@@ -459,6 +459,10 @@ public final class Preview2Acceptance extends Instrumentation {
                             Object closed = getCsp.invoke(previousOwner, previousSite);
                             check("com.github.catvod.crawler.SpiderNull".equals(closed.getClass().getName()),
                                     "retired owner still creates spiders");
+                            final Object retiredCrawler = previous;
+                            waitUntil(() -> retiredCrawler.getClass().getField("cancelled").getInt(retiredCrawler) == 1
+                                            && retiredCrawler.getClass().getField("destroyed").getInt(retiredCrawler) == 1,
+                                    10000, "retired JAR crawler did not receive cancel and destroy");
                             Object stale = getCsp.invoke(root, previousSite);
                             check("com.github.catvod.crawler.SpiderNull".equals(stale.getClass().getName()),
                                     "retired site incorrectly routed to new owner");
@@ -493,6 +497,10 @@ public final class Preview2Acceptance extends Instrumentation {
                     main(() -> { replace.invoke(registry, java.util.Collections.emptyList()); return null; });
                 }
                 if (previousSite != null) {
+                    final Object retiredCrawler = previous;
+                    waitUntil(() -> retiredCrawler.getClass().getField("cancelled").getInt(retiredCrawler) == 1
+                                    && retiredCrawler.getClass().getField("destroyed").getInt(retiredCrawler) == 1,
+                            10000, "last JAR crawler did not receive cancel and destroy");
                     Object stale = getCsp.invoke(root, previousSite);
                     check("com.github.catvod.crawler.SpiderNull".equals(stale.getClass().getName()),
                             "unregistered site routed to primary");

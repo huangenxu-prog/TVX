@@ -6,6 +6,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 public final class Fixture extends Spider {
     private String base;
+    public volatile int cancelled;
+    public volatile int destroyed;
+    @Override public void cancelByTag() { cancelled++; }
+    @Override public void destroy() { destroyed++; }
     @Override public void init(Context context, String extend) {
         if (!Init.ready) throw new IllegalStateException("JAR Init not called");
         base = extend;
