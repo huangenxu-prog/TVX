@@ -21,7 +21,9 @@ class Handler(BaseHTTPRequestHandler):
         if uri.path == "/secondary-group":
             return self.reply({"urls": [{"url": "secondary-group"}, {"url": "primary"}, {"url": "secondary"}, {"url": "secondary"}]})
         if uri.path == "/primary":
-            return self.reply(self.config("primary", ("same", "local", "invalid")))
+            config = self.config("primary", ("same", "local", "invalid"))
+            config["lives"] = []
+            return self.reply(config)
         if uri.path == "/secondary":
             config = self.config("secondary", ("same",))
             config["sites"] = [None, {"key": "broken", "type": 1}, *config["sites"],

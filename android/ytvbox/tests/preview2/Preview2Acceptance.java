@@ -58,6 +58,29 @@ public final class Preview2Acceptance extends Instrumentation {
                     } finally { request.disconnect(); }
                 }
             });
+            if (embedded) runCase("embedded_live", () -> {
+                Class<?> hawk = loader.loadClass("com.orhanobut.hawk.Hawk");
+                Class<?> keys = loader.loadClass(APP + "util.HawkConfig");
+                Method put = hawk.getMethod("put", String.class, Object.class);
+                main(() -> {
+                    put.invoke(null, keys.getField("LIVE_CONNECT_TIMEOUT").get(null), 1);
+                    put.invoke(null, keys.getField("LIVE_PLAYER_TYPE").get(null), 2);
+                    return null;
+                });
+                Activity live = startActivitySync(intent("LivePlayActivity")
+                        .putExtra("groupIndex", 0).putExtra("channelIndex", 0));
+                active = live;
+                waitUntil(() -> main(() -> {
+                    Object channel = read(live, "currentLiveChannelItem");
+                    if (channel == null) return false;
+                    String name = (String) channel.getClass().getMethod("getChannelName").invoke(channel);
+                    Object player = video(live);
+                    return "Fixture".equals(name) && player != null
+                            && (Boolean) player.getClass().getMethod("isPlaying").invoke(player)
+                            && position(live) >= 500;
+                }), 90000, "packaged live playlist did not play after VOD startup");
+                close(live);
+            });
             runCase("discovery", () -> {
                 Class<?> fragment = loader.loadClass(APP + "ui.fragment.UserFragment");
                 waitUntil(() -> main(() -> {

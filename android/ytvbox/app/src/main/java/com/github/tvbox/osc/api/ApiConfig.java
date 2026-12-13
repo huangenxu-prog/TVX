@@ -880,7 +880,7 @@ public class ApiConfig {
             throw new IllegalArgumentException("Invalid live playlist location");
         String encoded = Base64.encodeToString(address.getBytes(java.nio.charset.Charset.forName("UTF-8")),
                 Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP);
-        return "http://127.0.0.1:9978/proxy?do=live&type=txt&ext=" + encoded;
+        return ControlManager.get().getAddress(true) + "proxy?do=live&type=txt&ext=" + encoded;
     }
 
     private void setLivePlaylist(String input) {
@@ -899,7 +899,8 @@ public class ApiConfig {
 
         String liveURL_final = null;
         try {
-            if (infoJson.has("lives") && infoJson.get("lives").getAsJsonArray() != null) {
+            if (infoJson.has("lives") && infoJson.get("lives").isJsonArray()
+                    && infoJson.getAsJsonArray("lives").size() > 0) {
                 JsonObject livesOBJ = infoJson.get("lives").getAsJsonArray().get(0).getAsJsonObject();
                 String lives = livesOBJ.toString();
                 int index = lives.indexOf("proxy://");
@@ -1003,12 +1004,14 @@ public class ApiConfig {
                 }
 
             }
-            if (StringUtils.isBlank(liveURL_final)) liveURL_final = liveURL;
-            // A user playlist is independent of whether the VOD config has a lives array.
-            if (!StringUtils.isBlank(liveURL_final)) setLivePlaylist(liveURL_final);
-
         } catch (Throwable th) {
             th.printStackTrace();
+        }
+        // The independent playlist must still work if a VOD live section is malformed.
+        if (StringUtils.isBlank(liveURL_final)) liveURL_final = liveURL;
+        if (!StringUtils.isBlank(liveURL_final)) {
+            try { setLivePlaylist(liveURL_final); }
+            catch (RuntimeException invalid) { LOG.i("Invalid live playlist configuration"); }
         }
 
     }

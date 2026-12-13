@@ -6,6 +6,7 @@ on:
       - '.github/workflows/ytvbox-line-fallback.yml'
       - 'android/ytvbox/app/src/main/java/**'
       - 'android/ytvbox/app/build.gradle'
+      - 'android/ytvbox/app/src/main/assets/__tvx_builtin__/**'
       - 'android/ytvbox/app/src/main/res/values*/strings.xml'
       - 'prototype/ytvbox-pilot/**'
       - 'android/ytvbox/tests/preview2/**'
@@ -80,11 +81,59 @@ jobs:
           python -c 'import zipfile; z=zipfile.ZipFile("TVX-preview-arm32.apk"); abis={n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; assert abis=={"armeabi-v7a"}, abis; print("ABI_OK",abis)'
           "$tools/apksigner" verify --min-sdk-version 23 --verbose --print-certs TVX-preview-arm32.apk | tee signing.txt
           sha256sum TVX-preview-arm32.apk | tee SHA256SUMS
-          printf 'commit=%s\nstatus=debug_candidate_not_playback_accepted\nembedded_source=none\n' "$GITHUB_SHA" | tee build-info.txt
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+          required = {"assets/__tvx_builtin__/" + name for name in
+                      ("index.json","vod.json","tv8.json","warehouse.txt","live.txt")}
+          with zipfile.ZipFile("TVX-preview-arm32.apk") as z:
+              present = required.intersection(z.namelist())
+              assert not present or present == required, "incomplete packaged configuration"
+          Path("embedded-status.txt").write_text("present" if present else "none")
+          PY
+          printf 'commit=%s\nstatus=debug_candidate_not_playback_accepted\nembedded_source=%s\n' "$GITHUB_SHA" "$(cat embedded-status.txt)" | tee build-info.txt
+          rm embedded-status.txt
       - uses: actions/upload-artifact@v4
         with:
           name: TVX-preview-arm32-candidate
           path: tvx-candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Build controlled fixture APK with normal Android assets
+        working-directory: android/ytvbox
+        run: |
+          set -euo pipefail
+          dir=app/src/main/assets/__tvx_builtin__
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          python3 - "$dir" <<'PY'
+          import json, sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          (p/"index.json").write_text(json.dumps({"urls":[{"url":"./vod.json"}]}))
+          (p/"vod.json").write_text(json.dumps({"urls":[{"url":"http://10.0.2.2:8877/directory"}]}))
+          (p/"tv8.json").write_text('{"urls":[]}')
+          (p/"warehouse.txt").write_text('{"urls":[]}')
+          (p/"live.txt").write_text("Fixture,#genre#\nFixture,http://10.0.2.2:8877/fixture.mp4\n")
+          PY
+          bash gradlew --no-daemon --console=plain --quiet :app:assembleArmeabiGenericNormalRegularDebug
+          mapfile -t apks < <(find app/build/outputs/apk -type f -name '*.apk')
+          test "${#apks[@]}" -eq 1
+          mkdir -p "$RUNNER_TEMP/controlled-apk"
+          cp "${apks[0]}" "$RUNNER_TEMP/controlled-apk/app-fixture.apk"
+          python3 - "$RUNNER_TEMP/controlled-apk/app-fixture.apk" "$dir" <<'PY'
+          import sys, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              for f in Path(sys.argv[2]).iterdir():
+                  assert apk.read("assets/__tvx_builtin__/"+f.name) == f.read_bytes()
+          print("DIRECT_ASSET_BUILD_OK")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TVX-controlled-fixture-apk
+          path: ${{ runner.temp }}/controlled-apk/app-fixture.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -108,7 +157,11 @@ jobs:
         with:
           name: TVX-preview-arm32-candidate
           path: candidate
-      - name: Prepare exact candidate and test-only instrumentation
+      - uses: actions/download-artifact@v4
+        with:
+          name: TVX-controlled-fixture-apk
+          path: fixture-apk
+      - name: Prepare candidate evidence and test-only instrumentation
         run: |
           set -euo pipefail
           mkdir -p preview2-evidence "$RUNNER_TEMP/preview2/classes" "$RUNNER_TEMP/preview2/dex"
@@ -126,20 +179,8 @@ jobs:
           (cd "$tmp/dex" && "$tools/aapt" add "$tmp/harness-unsigned.apk" classes.dex)
           "$tools/zipalign" -f 4 "$tmp/harness-unsigned.apk" "$tmp/harness-aligned.apk"
           keytool -genkeypair -keystore "$tmp/test.jks" -storepass android -keypass android -alias tvx-test -keyalg RSA -keysize 2048 -validity 7 -dname "CN=TVX Preview 2 CI only"
-          # Exercise the identical private packaging path using only synthetic sources.
-          python3 - "$tmp/fixture-config.zip" <<'PY'
-          import json, sys, zipfile
-          with zipfile.ZipFile(sys.argv[1], "w") as z:
-              z.writestr("TVX/index.json", json.dumps({"urls":[{"url":"./vod.json"}]}))
-              z.writestr("TVX/vod.json", json.dumps({"urls":[{"url":"http://10.0.2.2:8877/directory"}]}))
-              z.writestr("TVX/tv8.json", '{"urls":[]}')
-              z.writestr("TVX/warehouse.txt", '{"urls":[]}')
-              z.writestr("TVX/live.txt", "Fixture,#genre#\nFixture,http://10.0.2.2:8877/fixture.mp4\n")
-          PY
-          python3 "$harness/embed_config.py" candidate/TVX-preview-arm32.apk "$tmp/fixture-config.zip" "$tmp/app-embedded-unsigned.apk"
-          "$tools/zipalign" -f 4 "$tmp/app-embedded-unsigned.apk" "$tmp/app-embedded-aligned.apk"
-          for input in "$tmp/app-embedded-aligned.apk" "$tmp/harness-aligned.apk"; do
-            if [ "$input" = "$tmp/app-embedded-aligned.apk" ]; then
+          for input in fixture-apk/app-fixture.apk "$tmp/harness-aligned.apk"; do
+            if [ "$input" = fixture-apk/app-fixture.apk ]; then
               output="$tmp/app-test.apk"
             else
               output="$tmp/harness-test.apk"
@@ -154,7 +195,8 @@ jobs:
           mapfile -t crawler_classes < <(find "$tmp/crawler-classes" -name '*.class')
           "$tools/d8" --min-api 23 --lib "$sdk/platforms/android-28/android.jar" --classpath "$tmp/crawler-stub" --output "$tmp/crawler-dex" "${crawler_classes[@]}"
           jar cf "$tmp/fixture.jar" -C "$tmp/crawler-dex" classes.dex
-          # Only the copies above are re-signed; the distribution artifact is unchanged.
+          # Only the test copies are re-signed; the controlled fixture uses the
+          # same source and build variant with synthetic assets instead of production sources.
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y ffmpeg libpulse0 libgl1 libegl1 libxkbcommon0 libxcb1 libx11-6 libxcomposite1 libxi6 libxtst6 libnss3 libasound2t64
           ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x180:rate=24 -f lavfi -i sine=frequency=520 -t 45 -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -c:a aac -movflags +faststart -y "$tmp/fixture.mp4"
@@ -205,7 +247,7 @@ jobs:
           from pathlib import Path
           import re
           text = Path("preview2-evidence/instrumentation.txt").read_text()
-          cases = ["discovery", "line", "site", "repository", "timeout", "resume_and_pause", "exit", "search", "fast_search", "local_config", "crawler_budget", "wide_directory", "live_line", "history_owner", "loader_lifecycle", "real_crawler", "embedded_source"]
+          cases = ["discovery", "line", "site", "repository", "timeout", "resume_and_pause", "exit", "search", "fast_search", "local_config", "crawler_budget", "wide_directory", "live_line", "history_owner", "loader_lifecycle", "real_crawler", "embedded_source", "embedded_live"]
           for case in cases:
               assert re.search(r"^INSTRUMENTATION_RESULT: " + re.escape(case) + r"=PASS\s*$", text, re.M), case
           assert re.search(r"^INSTRUMENTATION_RESULT: setup=PASS api=", text, re.M), "setup"
