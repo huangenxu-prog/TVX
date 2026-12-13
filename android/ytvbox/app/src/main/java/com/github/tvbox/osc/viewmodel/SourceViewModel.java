@@ -112,6 +112,8 @@ public class SourceViewModel extends ViewModel {
     }
 
     public static final ExecutorService spThreadPool = Executors.newSingleThreadExecutor();
+    private static final com.github.tvbox.osc.util.CrawlerSearchExecutor crawlerSearch =
+            new com.github.tvbox.osc.util.CrawlerSearchExecutor(5);
 
     private static final LatestRequest sortGeneration = new LatestRequest();
     private volatile boolean sortCleared;
@@ -834,15 +836,13 @@ public class SourceViewModel extends ViewModel {
         if (!site.isSearchable()) {
             App.post(() -> callback.complete(null));
         } else if (type == 3) {
-            ExecutorService executor = Executors.newSingleThreadExecutor();
-            Future<String> future = executor.submit(() -> ApiConfig.get().getCSP(site).searchContent(title, quick));
             AbsXml data = null;
             try {
-                data = json(null, future.get(12, TimeUnit.SECONDS), site.getKey());
+                String response = crawlerSearch.call(
+                        () -> ApiConfig.get().getCSP(site).searchContent(title, quick), 12, TimeUnit.SECONDS);
+                if (response != null) data = json(null, response, site.getKey());
             } catch (Exception ignored) {
-            } finally {
-                if (!future.isDone()) future.cancel(true);
-                executor.shutdownNow();
+                // A defective or saturated crawler must not prevent the remaining sites from searching.
             }
             AbsXml result = data;
             App.post(() -> callback.complete(result));
