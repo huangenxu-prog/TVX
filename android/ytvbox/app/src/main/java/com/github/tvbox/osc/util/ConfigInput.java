@@ -4,7 +4,7 @@ package com.github.tvbox.osc.util;
 public final class ConfigInput {
     private ConfigInput() { }
 
-    public static final String BUILTIN_ROOT = "__tvx_builtin__/";
+    public static final String BUILTIN_ROOT = "tvx_builtin/";
     public static final String BUILTIN_INDEX = "clan://localhost/" + BUILTIN_ROOT + "index.json";
     public static final String BUILTIN_LIVE = "clan://localhost/" + BUILTIN_ROOT + "live.txt";
     public static final String BUILTIN_HTTP = "/file/" + BUILTIN_ROOT;

@@ -47,7 +47,7 @@ public final class Preview2Acceptance extends Instrumentation {
                 String local = (String) control.getMethod("getAddress", boolean.class).invoke(instance, true);
                 for (String name : new String[]{"index.json", "vod.json", "tv8.json", "warehouse.txt", "live.txt"}) {
                     java.net.HttpURLConnection request = (java.net.HttpURLConnection) new java.net.URL(
-                            local + "file/__tvx_builtin__/" + name).openConnection();
+                            local + "file/tvx_builtin/" + name).openConnection();
                     request.setConnectTimeout(5000);
                     request.setReadTimeout(5000);
                     try {
@@ -567,10 +567,10 @@ public final class Preview2Acceptance extends Instrumentation {
         main(() -> {
             if (embedded) {
                 Method get = hawk.getMethod("get", String.class, Object.class);
-                check("clan://localhost/__tvx_builtin__/index.json".equals(get.invoke(null, "api_url", "")),
+                check("clan://localhost/tvx_builtin/index.json".equals(get.invoke(null, "api_url", "")),
                         "embedded VOD was not initialized before home");
                 Class<?> keys = loader.loadClass(APP + "util.HawkConfig");
-                check("clan://localhost/__tvx_builtin__/live.txt".equals(
+                check("clan://localhost/tvx_builtin/live.txt".equals(
                         get.invoke(null, keys.getField("LIVE_URL").get(null), "")),
                         "embedded live was not initialized before home");
             } else put.invoke(null, "api_url", base + directory);

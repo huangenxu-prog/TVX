@@ -6,7 +6,7 @@ on:
       - '.github/workflows/ytvbox-line-fallback.yml'
       - 'android/ytvbox/app/src/main/java/**'
       - 'android/ytvbox/app/build.gradle'
-      - 'android/ytvbox/app/src/main/assets/__tvx_builtin__/**'
+      - 'android/ytvbox/app/src/main/assets/tvx_builtin/**'
       - 'android/ytvbox/app/src/main/res/values*/strings.xml'
       - 'prototype/ytvbox-pilot/**'
       - 'android/ytvbox/tests/preview2/**'
@@ -84,7 +84,7 @@ jobs:
           python - <<'PY'
           import zipfile
           from pathlib import Path
-          required = {"assets/__tvx_builtin__/" + name for name in
+          required = {"assets/tvx_builtin/" + name for name in
                       ("index.json","vod.json","tv8.json","warehouse.txt","live.txt")}
           with zipfile.ZipFile("TVX-preview-arm32.apk") as z:
               present = required.intersection(z.namelist())
@@ -104,7 +104,7 @@ jobs:
         working-directory: android/ytvbox
         run: |
           set -euo pipefail
-          dir=app/src/main/assets/__tvx_builtin__
+          dir=app/src/main/assets/tvx_builtin
           rm -rf "$dir"
           mkdir -p "$dir"
           python3 - "$dir" <<'PY'
@@ -127,7 +127,7 @@ jobs:
           from pathlib import Path
           with zipfile.ZipFile(sys.argv[1]) as apk:
               for f in Path(sys.argv[2]).iterdir():
-                  assert apk.read("assets/__tvx_builtin__/"+f.name) == f.read_bytes()
+                  assert apk.read("assets/tvx_builtin/"+f.name) == f.read_bytes()
           print("DIRECT_ASSET_BUILD_OK")
           PY
       - uses: actions/upload-artifact@v4

@@ -1,0 +1,16 @@
+{
+  "urls": [
+    {
+      "name": "点播配置",
+      "url": "./vod.json"
+    },
+    {
+      "name": "TV8 多仓",
+      "url": "./tv8.json"
+    },
+    {
+      "name": "自用多仓",
+      "url": "./warehouse.txt"
+    }
+  ]
+}
