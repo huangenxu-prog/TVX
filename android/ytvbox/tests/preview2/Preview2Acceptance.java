@@ -131,6 +131,65 @@ public final class Preview2Acceptance extends Instrumentation {
             });
             runCase("search", () -> search("SearchActivity"));
             runCase("fast_search", () -> search("FastSearchActivity"));
+            runCase("wide_directory", () -> {
+                Class<?> repositories = loader.loadClass(APP + "api.VodRepositories");
+                Class<?> callbackType = loader.loadClass(APP + "api.VodRepositories$Callback");
+                Object registry = main(repositories::newInstance);
+                Class<?> gson = loader.loadClass("com.google.gson.Gson");
+                Class<?> jsonObject = loader.loadClass("com.google.gson.JsonObject");
+                JSONObject directory = new JSONObject();
+                JSONArray urls = new JSONArray();
+                for (int i = 0; i < 38; i++) urls.put(new JSONObject().put("url", "wide-" + i));
+                urls.put(new JSONObject().put("url", "wide-0"));
+                directory.put("urls", urls);
+                Object parsed = gson.getMethod("fromJson", String.class, Class.class)
+                        .invoke(gson.newInstance(), directory.toString(), jsonObject);
+                Method readDirectory = repositories.getDeclaredMethod("readDirectory", String.class, jsonObject);
+                readDirectory.setAccessible(true);
+                List<?> addresses = (List<?>) readDirectory.invoke(null, base + "/directory", parsed);
+                check(addresses.size() == 38, "wide directory truncated or duplicated: " + addresses.size());
+                Method replace = repositories.getDeclaredMethod("replace", List.class);
+                replace.setAccessible(true);
+                Method load = repositories.getMethod("load", String.class, callbackType);
+                java.util.concurrent.CountDownLatch loaded = new java.util.concurrent.CountDownLatch(4);
+                java.util.concurrent.atomic.AtomicInteger successes = new java.util.concurrent.atomic.AtomicInteger();
+                List<?> ids = main(() -> {
+                    replace.invoke(registry, addresses);
+                    List<?> registered = (List<?>) repositories.getMethod("ids").invoke(registry);
+                    check(registered.size() == 38, "registry truncated directory");
+                    for (int i = 34; i < 38; i++) {
+                        Object callback = java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[]{callbackType},
+                                (proxy, method, args) -> {
+                                    if ("complete".equals(method.getName())) {
+                                        if (!((List<?>) args[0]).isEmpty()) successes.incrementAndGet();
+                                        loaded.countDown();
+                                    }
+                                    return null;
+                                });
+                        load.invoke(registry, registered.get(i), callback);
+                    }
+                    return registered;
+                });
+                main(() -> {
+                    List<?> entries = (List<?>) read(registry, "entries");
+                    int activeLoads = 0;
+                    for (Object entry : entries) if (read(entry, "loading") != null) activeLoads++;
+                    check(activeLoads <= 2, "too many concurrent repository loads: " + activeLoads);
+                    return null;
+                });
+                check(loaded.await(40, java.util.concurrent.TimeUnit.SECONDS), "queued repositories did not complete");
+                check(successes.get() == 4, "late repositories did not load");
+                main(() -> {
+                    Method owner = repositories.getDeclaredMethod("owner", String.class);
+                    owner.setAccessible(true);
+                    Object lastOwner = owner.invoke(registry, ids.get(37) + ":wide");
+                    check(lastOwner != null, "late source owner lost");
+                    Object firstOwner = owner.invoke(registry, ids.get(34) + ":wide");
+                    check(firstOwner != null, "previous source owner evicted");
+                    replace.invoke(registry, java.util.Collections.emptyList());
+                    return null;
+                });
+            });
             runCase("live_line", () -> {
                 main(() -> {
                     Class<?> parser = loader.loadClass(APP + "util.live.TxtSubscribe");

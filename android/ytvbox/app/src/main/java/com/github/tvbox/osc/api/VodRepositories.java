@@ -16,8 +16,12 @@ import java.util.List;
 
 /** Ordered secondary configurations. Loading one never changes the active home or live configuration. */
 public final class VodRepositories {
-    private static final int MAX_REPOSITORIES = 8;
+    // Directory entries are lightweight. Bound active network/initialization work separately.
     static final int MAX_DIRECTORY_NODES = 64;
+    private static final int MAX_IN_FLIGHT = 2;
+    // Never evict a live crawler owner behind an existing card or playback URL.
+    // A further heavy repository stays discoverable but is deferred until configuration reset.
+    private static final int MAX_HEAVY_OWNERS = 8;
     private final java.util.Set<String> knownUrls = new java.util.LinkedHashSet<>();
     private static final long LOAD_TIMEOUT_MS = 25000;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -31,6 +35,8 @@ public final class VodRepositories {
         final List<Callback> callbacks = new ArrayList<>();
         volatile ApiConfig ready;
         ApiConfig loading;
+        boolean queued;
+        boolean heavy;
 
         Entry(String url) {
             this.url = url;
@@ -76,7 +82,7 @@ public final class VodRepositories {
                 String resolved = target.toString();
                 if (parts.length == 2 && !parts[1].isEmpty()) resolved += ";pk;" + parts[1];
                 if (!result.contains(resolved)) result.add(resolved);
-                if (result.size() >= MAX_REPOSITORIES) break;
+                if (result.size() >= MAX_DIRECTORY_NODES) break;
             } catch (IllegalArgumentException ignored) {
                 // Leave invalid entries out of the ordered list.
             }
@@ -94,7 +100,7 @@ public final class VodRepositories {
         knownUrls.clear();
         knownUrls.addAll(excluded);
         for (String url : urls) {
-            if (replacement.size() >= MAX_REPOSITORIES || knownUrls.size() >= MAX_DIRECTORY_NODES) break;
+            if (replacement.size() >= MAX_DIRECTORY_NODES || knownUrls.size() >= MAX_DIRECTORY_NODES) break;
             if (knownUrls.add(url)) replacement.add(new Entry(url));
         }
         entries = Collections.unmodifiableList(replacement);
@@ -103,6 +109,8 @@ public final class VodRepositories {
                 if (entry.loading != null) entry.loading.abandonVodRepository();
                 if (entry.ready != null) entry.ready.abandonVodRepository();
                 entry.loading = null;
+                entry.queued = false;
+                entry.heavy = false;
                 List<Callback> callbacks = new ArrayList<>(entry.callbacks);
                 entry.callbacks.clear();
                 for (Callback callback : callbacks) callback.complete(Collections.emptyList());
@@ -144,7 +152,41 @@ public final class VodRepositories {
             return;
         }
         entry.callbacks.add(callback);
-        if (entry.loading != null) return;
+        if (entry.loading != null || entry.queued) return;
+        entry.queued = true;
+        pump();
+    }
+
+    // All queue and load transitions occur on the main handler.
+    private void pump() {
+        int active = 0;
+        for (Entry entry : entries) if (entry.loading != null) active++;
+        for (Entry entry : entries) {
+            if (active >= MAX_IN_FLIGHT) break;
+            if (!entry.queued || entry.loading != null || entry.ready != null) continue;
+            entry.queued = false;
+            start(entry);
+            active++;
+        }
+    }
+
+    private boolean reserveHeavy(Entry entry, ApiConfig config) {
+        boolean heavy = !config.getSpider().isEmpty();
+        for (SourceBean site : config.getSourceBeanList()) {
+            if (site.getType() == 3) { heavy = true; break; }
+        }
+        if (!heavy) return true;
+        int used = 0;
+        for (Entry item : entries) if (item.heavy) used++;
+        if (used >= MAX_HEAVY_OWNERS) {
+            android.util.Log.w("TVXRepositories", "Crawler owner budget reached; deferring " + entry.id);
+            return false;
+        }
+        entry.heavy = true;
+        return true;
+    }
+
+    private void start(Entry entry) {
         ApiConfig config = new ApiConfig(entry.id);
         entry.loading = config;
         Runnable timeout = () -> finish(entry, config, false);
@@ -158,11 +200,15 @@ public final class VodRepositories {
             }
 
             @Override public void success() {
-                if (config.getSpider().isEmpty()) done(true);
-                else config.loadJar(false, config.getSpider(), new ApiConfig.LoadConfigCallback() {
-                    @Override public void success() { done(true); }
-                    @Override public void retry() { done(false); }
-                    @Override public void error(String message) { done(false); }
+                main.post(() -> {
+                    if (entry.loading != config || !entries.contains(entry)) return;
+                    if (!reserveHeavy(entry, config)) { done(false); return; }
+                    if (config.getSpider().isEmpty()) done(true);
+                    else config.loadJar(false, config.getSpider(), new ApiConfig.LoadConfigCallback() {
+                        @Override public void success() { done(true); }
+                        @Override public void retry() { done(false); }
+                        @Override public void error(String message) { done(false); }
+                    });
                 });
             }
             @Override public void directory(List<String> children) {
@@ -190,7 +236,7 @@ public final class VodRepositories {
             int position = next.indexOf(entry);
             next.remove(position);
             for (String url : children) {
-                if (next.size() >= MAX_REPOSITORIES || knownUrls.size() >= MAX_DIRECTORY_NODES) break;
+                if (next.size() >= MAX_DIRECTORY_NODES || knownUrls.size() >= MAX_DIRECTORY_NODES) break;
                 if (knownUrls.add(url)) next.add(position++, new Entry(url));
             }
             entries = Collections.unmodifiableList(next);
@@ -202,10 +248,14 @@ public final class VodRepositories {
         if (entry.loading != config) return;
         entry.loading = null;
         if (success && entries.contains(entry)) entry.ready = config;
-        else config.abandonVodRepository();
+        else {
+            entry.heavy = false;
+            config.abandonVodRepository();
+        }
         List<Callback> callbacks = new ArrayList<>(entry.callbacks);
         entry.callbacks.clear();
         List<SourceBean> sites = entry.ready == null ? Collections.emptyList() : entry.ready.getSourceBeanList();
         for (Callback callback : callbacks) callback.complete(sites);
+        pump();
     }
 }

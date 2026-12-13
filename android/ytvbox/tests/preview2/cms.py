@@ -24,6 +24,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(self.config("secondary", ("same",)))
         if uri.path == "/offline":
             return self.reply({}, 503)
+        if re.fullmatch(r"/wide-\d+", uri.path):
+            time.sleep(0.5)
+            return self.reply(self.config(uri.path[1:], ("wide",)))
         if uri.path == "/timeout.mp4":
             time.sleep(42)
             return self.reply({}, 503)
