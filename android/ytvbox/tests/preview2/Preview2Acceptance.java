@@ -354,6 +354,31 @@ public final class Preview2Acceptance extends Instrumentation {
                 }), 90000, "live source did not recover on the same channel");
                 close(live);
             });
+            runCase("history_owner", () -> {
+                Class<?> config = loader.loadClass(APP + "api.ApiConfig");
+                Object instance = config.getMethod("get").invoke(null);
+                Class<?> repositories = loader.loadClass(APP + "api.VodRepositories");
+                Object registry = config.getMethod("repositories").invoke(instance);
+                Method replace = repositories.getDeclaredMethod("replace", List.class);
+                replace.setAccessible(true);
+                String sourceKey = main(() -> {
+                    replace.invoke(registry, java.util.Collections.singletonList(base + "/secondary"));
+                    List<?> ids = (List<?>) repositories.getMethod("ids").invoke(registry);
+                    String key = ids.get(0) + ":same";
+                    check(config.getMethod("getSource", String.class).invoke(instance, key) == null,
+                            "test did not start with an unloaded repository");
+                    return key;
+                });
+                Activity detail = startActivitySync(intent("DetailActivity")
+                        .putExtra("sourceKey", sourceKey).putExtra("id", "discover"));
+                active = detail;
+                waitUntil(() -> main(() -> {
+                    Object info = read(detail, "vodInfo");
+                    return info != null && sourceKey.equals(info.getClass().getField("sourceKey").get(info))
+                            && "discover".equals(info.getClass().getField("id").get(info));
+                }), 60000, "history detail did not restore registered source owner");
+                close(detail);
+            });
             boolean passed = !report.containsKey("failed");
             finish(passed ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report);
         } catch (Throwable error) {

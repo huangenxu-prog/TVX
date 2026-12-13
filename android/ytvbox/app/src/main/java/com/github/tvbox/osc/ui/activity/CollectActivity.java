@@ -120,7 +120,8 @@ public class CollectActivity extends BaseActivity {
                         collectAdapter.remove(position);
                         RoomDataManger.deleteVodCollect(vodInfo.getId());
                     } else {
-                        if (ApiConfig.get().getSource(vodInfo.sourceKey) != null) {
+                        if (ApiConfig.get().getSource(vodInfo.sourceKey) != null
+                                || ApiConfig.get().repositories().hasRegisteredOwner(vodInfo.sourceKey)) {
                             Bundle bundle = new Bundle();
                             bundle.putString("id", vodInfo.vodId);
                             bundle.putString("sourceKey", vodInfo.sourceKey);

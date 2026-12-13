@@ -124,14 +124,51 @@ public final class VodRepositories {
         return ids;
     }
 
-    ApiConfig owner(String siteKey) {
+    private Entry registeredOwner(String siteKey) {
+        if (siteKey == null) return null;
         int separator = siteKey.indexOf(':');
         if (separator < 0) return null;
         String id = siteKey.substring(0, separator);
         for (Entry entry : entries) {
-            if (entry.id.equals(id)) return entry.ready;
+            if (entry.id.equals(id)) return entry;
         }
         return null;
+    }
+
+    ApiConfig owner(String siteKey) {
+        Entry entry = registeredOwner(siteKey);
+        return entry == null ? null : entry.ready;
+    }
+
+    public boolean hasRegisteredOwner(String siteKey) {
+        return registeredOwner(siteKey) != null;
+    }
+
+    public interface SourceCallback { void complete(SourceBean site); }
+
+    /** Restore a known secondary source on demand for history/favorite detail.
+     * Never search a different source or an address outside the active directory. */
+    public boolean resolveSource(String siteKey, SourceCallback callback) {
+        Entry entry = registeredOwner(siteKey);
+        if (entry == null) return false;
+        main.post(() -> {
+            if (registeredOwner(siteKey) != entry) {
+                callback.complete(null);
+                return;
+            }
+            load(entry, sites -> {
+                if (registeredOwner(siteKey) == entry) {
+                    for (SourceBean site : sites) {
+                        if (siteKey.equals(site.getKey())) {
+                            callback.complete(site);
+                            return;
+                        }
+                    }
+                }
+                callback.complete(null);
+            });
+        });
+        return true;
     }
 
     public void load(String id, Callback callback) {

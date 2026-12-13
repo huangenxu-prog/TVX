@@ -627,10 +627,19 @@ public class SourceViewModel extends ViewModel {
     
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         if (sourceBean == null) {
+            if (ApiConfig.get().repositories().resolveSource(sourceKey, restored -> {
+                if (!detailGeneration.isCurrent(generation)) return;
+                if (restored == null) publishDetail(generation, null);
+                else getDetailResolved(generation, restored, id, directDetailOnly);
+            })) return;
             publishDetail(generation, null);
-            Log.e("sourceBean", "get sourceBean got null, this should not be happended, maybe apiconfig get from http failed and use cache, sourceKey is " + sourceKey);
             return;
         }
+        getDetailResolved(generation, sourceBean, id, directDetailOnly);
+    }
+
+    private void getDetailResolved(long generation, SourceBean sourceBean, String id, boolean directDetailOnly) {
+        if (!detailGeneration.isCurrent(generation)) return;
         int type = sourceBean.getType();
         if (type == 3) {
             spThreadPool.execute(new Runnable() {
