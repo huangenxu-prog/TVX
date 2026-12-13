@@ -23,6 +23,7 @@ public final class Preview2Acceptance extends Instrumentation {
     private String base;
     private String directory;
     private String only;
+    private boolean embedded;
     private Activity active;
 
     @Override public void onCreate(Bundle arguments) {
@@ -32,6 +33,7 @@ public final class Preview2Acceptance extends Instrumentation {
         directory = arguments == null ? null : arguments.getString("directory");
         if (directory == null) directory = "/directory";
         only = arguments == null ? null : arguments.getString("only");
+        embedded = arguments != null && "true".equals(arguments.getString("embedded"));
         start();
     }
 
@@ -39,6 +41,23 @@ public final class Preview2Acceptance extends Instrumentation {
         try {
             loader = getTargetContext().getClassLoader();
             setup();
+            if (embedded) runCase("embedded_source", () -> {
+                Class<?> control = loader.loadClass(APP + "server.ControlManager");
+                Object instance = control.getMethod("get").invoke(null);
+                String local = (String) control.getMethod("getAddress", boolean.class).invoke(instance, true);
+                for (String name : new String[]{"index.json", "vod.json", "tv8.json", "warehouse.txt", "live.txt"}) {
+                    java.net.HttpURLConnection request = (java.net.HttpURLConnection) new java.net.URL(
+                            local + "file/__tvx_builtin__/" + name).openConnection();
+                    request.setConnectTimeout(5000);
+                    request.setReadTimeout(5000);
+                    try {
+                        check(request.getResponseCode() == 200, "missing packaged asset " + name);
+                        try (java.io.InputStream input = request.getInputStream()) {
+                            check(input.read() != -1, "empty packaged asset " + name);
+                        }
+                    } finally { request.disconnect(); }
+                }
+            });
             runCase("discovery", () -> {
                 Class<?> fragment = loader.loadClass(APP + "ui.fragment.UserFragment");
                 waitUntil(() -> main(() -> {
@@ -523,7 +542,15 @@ public final class Preview2Acceptance extends Instrumentation {
         Class<?> hawk = loader.loadClass("com.orhanobut.hawk.Hawk");
         Method put = hawk.getMethod("put", String.class, Object.class);
         main(() -> {
-            put.invoke(null, "api_url", base + directory);
+            if (embedded) {
+                Method get = hawk.getMethod("get", String.class, Object.class);
+                check("clan://localhost/__tvx_builtin__/index.json".equals(get.invoke(null, "api_url", "")),
+                        "embedded VOD was not initialized before home");
+                Class<?> keys = loader.loadClass(APP + "util.HawkConfig");
+                check("clan://localhost/__tvx_builtin__/live.txt".equals(
+                        get.invoke(null, keys.getField("LIVE_URL").get(null), "")),
+                        "embedded live was not initialized before home");
+            } else put.invoke(null, "api_url", base + directory);
             put.invoke(null, "video_purify", false);
             put.invoke(null, "fast_search_mode", false);
             put.invoke(null, "home_rec", 1);

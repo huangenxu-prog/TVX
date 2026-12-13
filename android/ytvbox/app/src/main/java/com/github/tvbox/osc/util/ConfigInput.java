@@ -4,6 +4,25 @@ package com.github.tvbox.osc.util;
 public final class ConfigInput {
     private ConfigInput() { }
 
+    public static final String BUILTIN_ROOT = "__tvx_builtin__/";
+    public static final String BUILTIN_INDEX = "clan://localhost/" + BUILTIN_ROOT + "index.json";
+    public static final String BUILTIN_LIVE = "clan://localhost/" + BUILTIN_ROOT + "live.txt";
+    public static final String BUILTIN_HTTP = "/file/" + BUILTIN_ROOT;
+
+    /** Expose only known packaged configuration assets, only via the local server. */
+    public static String builtinAsset(String path, String remoteIp) {
+        if (path == null || !path.startsWith(BUILTIN_HTTP)) return null;
+        if (!"127.0.0.1".equals(remoteIp) && !"::1".equals(remoteIp)
+                && !"0:0:0:0:0:0:0:1".equals(remoteIp)) return null;
+        String name = path.substring(BUILTIN_HTTP.length());
+        switch (name) {
+            case "index.json": case "vod.json": case "tv8.json":
+            case "warehouse.txt": case "live.txt":
+                return BUILTIN_ROOT + name;
+            default: return null;
+        }
+    }
+
     public static String location(String input) {
         if (input == null) return "";
         String value = input.trim();

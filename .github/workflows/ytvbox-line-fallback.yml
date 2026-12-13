@@ -126,8 +126,20 @@ jobs:
           (cd "$tmp/dex" && "$tools/aapt" add "$tmp/harness-unsigned.apk" classes.dex)
           "$tools/zipalign" -f 4 "$tmp/harness-unsigned.apk" "$tmp/harness-aligned.apk"
           keytool -genkeypair -keystore "$tmp/test.jks" -storepass android -keypass android -alias tvx-test -keyalg RSA -keysize 2048 -validity 7 -dname "CN=TVX Preview 2 CI only"
-          for input in candidate/TVX-preview-arm32.apk "$tmp/harness-aligned.apk"; do
-            if [ "$input" = candidate/TVX-preview-arm32.apk ]; then
+          # Exercise the identical private packaging path using only synthetic sources.
+          python3 - "$tmp/fixture-config.zip" <<'PY'
+          import json, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1], "w") as z:
+              z.writestr("TVX/index.json", json.dumps({"urls":[{"url":"./vod.json"}]}))
+              z.writestr("TVX/vod.json", json.dumps({"urls":[{"url":"http://10.0.2.2:8877/directory"}]}))
+              z.writestr("TVX/tv8.json", '{"urls":[]}')
+              z.writestr("TVX/warehouse.txt", '{"urls":[]}')
+              z.writestr("TVX/live.txt", "Fixture,#genre#\nFixture,http://10.0.2.2:8877/fixture.mp4\n")
+          PY
+          python3 "$harness/embed_config.py" candidate/TVX-preview-arm32.apk "$tmp/fixture-config.zip" "$tmp/app-embedded-unsigned.apk"
+          "$tools/zipalign" -f 4 "$tmp/app-embedded-unsigned.apk" "$tmp/app-embedded-aligned.apk"
+          for input in "$tmp/app-embedded-aligned.apk" "$tmp/harness-aligned.apk"; do
+            if [ "$input" = "$tmp/app-embedded-aligned.apk" ]; then
               output="$tmp/app-test.apk"
             else
               output="$tmp/harness-test.apk"
@@ -188,12 +200,12 @@ jobs:
           adb shell input keyevent 82
           adb install -g "$tmp/app-test.apk"
           adb install "$tmp/harness-test.apk"
-          timeout 1500 adb shell am instrument -w tvx.acceptance/.Preview2Acceptance | tee preview2-evidence/instrumentation.txt
+          timeout 1500 adb shell am instrument -w -e embedded true tvx.acceptance/.Preview2Acceptance | tee preview2-evidence/instrumentation.txt
           python3 - <<'PY'
           from pathlib import Path
           import re
           text = Path("preview2-evidence/instrumentation.txt").read_text()
-          cases = ["discovery", "line", "site", "repository", "timeout", "resume_and_pause", "exit", "search", "fast_search", "local_config", "crawler_budget", "wide_directory", "live_line", "history_owner", "loader_lifecycle", "real_crawler"]
+          cases = ["discovery", "line", "site", "repository", "timeout", "resume_and_pause", "exit", "search", "fast_search", "local_config", "crawler_budget", "wide_directory", "live_line", "history_owner", "loader_lifecycle", "real_crawler", "embedded_source"]
           for case in cases:
               assert re.search(r"^INSTRUMENTATION_RESULT: " + re.escape(case) + r"=PASS\s*$", text, re.M), case
           assert re.search(r"^INSTRUMENTATION_RESULT: setup=PASS api=", text, re.M), "setup"

@@ -21,6 +21,12 @@ public final class ConfigInputTest {
         check(ConfigInput.plainObject("\uFEFF // first\n /* second */ \r\n" + json).equals(json));
         check(ConfigInput.plainObject("encoded**abc") == null);
         check(ConfigInput.plainObject("/* unterminated") == null);
+        check("__tvx_builtin__/index.json".equals(ConfigInput.builtinAsset(
+                "/file/__tvx_builtin__/index.json", "127.0.0.1")), "loopback asset");
+        check(ConfigInput.builtinAsset("/file/__tvx_builtin__/index.json", "192.168.1.2") == null,
+                "private asset must not be exposed to LAN");
+        check(ConfigInput.builtinAsset("/file/__tvx_builtin__/../index.json", "127.0.0.1") == null,
+                "only exact packaged files are allowed");
         System.out.println("CONFIG_INPUT_OK");
     }
 }

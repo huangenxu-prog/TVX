@@ -162,6 +162,17 @@ public class RemoteServer extends NanoHTTPD {
                         Object[] rs = Proxy.proxy(params);
                         return getProxy(rs);
                     }
+                } else if (fileName.startsWith(com.github.tvbox.osc.util.ConfigInput.BUILTIN_HTTP)) {
+                    String asset = com.github.tvbox.osc.util.ConfigInput.builtinAsset(
+                            fileName, session.getRemoteIpAddress());
+                    if (asset != null) {
+                        try {
+                            return NanoHTTPD.newChunkedResponse(Response.Status.OK,
+                                    "application/octet-stream", mContext.getAssets().open(asset));
+                        } catch (IOException absent) { /* ordinary build has no private asset */ }
+                    }
+                    return NanoHTTPD.newFixedLengthResponse(Response.Status.NOT_FOUND,
+                            NanoHTTPD.MIME_PLAINTEXT, "Not found");
                 } else if (fileName.startsWith("/file/")) {
                     try {
                         String f = fileName.substring(6);

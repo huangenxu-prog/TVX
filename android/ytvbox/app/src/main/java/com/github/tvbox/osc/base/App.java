@@ -139,6 +139,21 @@ public class App extends MultiDexApplication {
     private void initParams() {
         // Hawk
         Hawk.init(this).build();
+        // Optional private configuration is supplied as APK assets after the
+        // public build. Only fill empty settings, preserving user selections.
+        try (java.io.InputStream index = getAssets().open(
+                     com.github.tvbox.osc.util.ConfigInput.BUILTIN_ROOT + "index.json");
+             java.io.InputStream live = getAssets().open(
+                     com.github.tvbox.osc.util.ConfigInput.BUILTIN_ROOT + "live.txt")) {
+            String currentVod = Hawk.get(HawkConfig.API_URL, "");
+            String currentLive = Hawk.get(HawkConfig.LIVE_URL, "");
+            if (currentVod == null || currentVod.trim().isEmpty())
+                Hawk.put(HawkConfig.API_URL, com.github.tvbox.osc.util.ConfigInput.BUILTIN_INDEX);
+            if (currentLive == null || currentLive.trim().isEmpty())
+                Hawk.put(HawkConfig.LIVE_URL, com.github.tvbox.osc.util.ConfigInput.BUILTIN_LIVE);
+        } catch (java.io.IOException absent) {
+            // Generic builds intentionally contain no private configuration.
+        }
         if (!com.github.tvbox.osc.BuildConfig.TVX_DEFAULT_SOURCE.isEmpty()) {
             putDefault(HawkConfig.API_URL, com.github.tvbox.osc.BuildConfig.TVX_DEFAULT_SOURCE);
         }
