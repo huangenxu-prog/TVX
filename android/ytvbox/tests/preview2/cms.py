@@ -13,7 +13,9 @@ class Handler(BaseHTTPRequestHandler):
         params = parse_qs(uri.query)
         base = self.server.base
         if uri.path == "/directory":
-            return self.reply({"storeHouse": [{"sourceUrl": name} for name in ("primary-group", "offline", "secondary-group", "discovery-extra")]})
+            return self.reply({"storeHouse": [{"sourceUrl": name} for name in ("empty-primary", "primary-group", "offline", "secondary-group", "discovery-extra")]})
+        if uri.path == "/empty-primary":
+            return self.reply({"sites": []})
         if uri.path == "/primary-group":
             return self.reply({"urls": [{"url": "directory"}, {"url": "primary"}]})
         if uri.path == "/secondary-group":
@@ -21,7 +23,10 @@ class Handler(BaseHTTPRequestHandler):
         if uri.path == "/primary":
             return self.reply(self.config("primary", ("same", "local", "invalid")))
         if uri.path == "/secondary":
-            return self.reply(self.config("secondary", ("same",)))
+            config = self.config("secondary", ("same",))
+            config["sites"] = [None, {"key": "broken", "type": 1}, *config["sites"],
+                               {"key": "bad-type", "type": "invalid", "api": base + "/cms/secondary/same"}]
+            return self.reply(config)
         if uri.path == "/discovery-extra":
             return self.reply(self.config("discovery-extra", ("extra",)))
         if uri.path == "/offline":

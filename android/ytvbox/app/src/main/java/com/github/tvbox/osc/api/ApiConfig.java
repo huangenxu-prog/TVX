@@ -325,6 +325,20 @@ public class ApiConfig {
             loadPrimary(request, urls, visited, useCache, callback);
             return;
         }
+        // A multi-warehouse leaf must provide at least one valid VOD site.
+        // Empty/status-only configurations cannot become the primary repository.
+        if (directoryDepth != 0) {
+            JsonElement video = config.has("video") ? config.get("video") : config;
+            JsonElement sites = video != null && video.isJsonObject()
+                    ? video.getAsJsonObject().get("sites") : null;
+            boolean usable = false;
+            if (sites != null && sites.isJsonArray()) {
+                for (JsonElement site : sites.getAsJsonArray()) {
+                    if (validVodSite(site)) { usable = true; break; }
+                }
+            }
+            if (!usable) throw new IllegalArgumentException("仓库没有有效的点播站点");
+        }
         parseJson(apiUrl, config);
         if (resetRepositories && repositories != null) repositories.replace(java.util.Collections.emptyList());
         callback.success();
@@ -535,6 +549,8 @@ public class ApiConfig {
         jarCache = DefaultConfig.safeJsonString(infoJson, "jarCache", "true");
         spider = DefaultConfig.safeJsonString(infoJson, "spider", "");
         parseVodSites(sites);
+        if (sourceBeanList.isEmpty() && (!namespace.isEmpty() || !infoJson.has("lives")))
+            throw new IllegalArgumentException("No usable VOD sites in source configuration");
         parseVodParsers(infoJson);
         if (repositories == null) return;
         // doh: 源配置的安全DNS列表, 用其 ips 作为 DoH 引导解析, 系统DNS失联时安全DNS仍可用
@@ -675,13 +691,33 @@ public class ApiConfig {
         }
     }
 
+    private static boolean validVodSite(JsonElement value) {
+        if (value == null || !value.isJsonObject()) return false;
+        JsonObject obj = value.getAsJsonObject();
+        try {
+            if (!obj.has("key") || !obj.get("key").isJsonPrimitive()
+                    || !obj.getAsJsonPrimitive("key").isString()
+                    || obj.get("key").getAsString().trim().isEmpty()) return false;
+            if (!obj.has("api") || !obj.get("api").isJsonPrimitive()
+                    || !obj.getAsJsonPrimitive("api").isString()
+                    || obj.get("api").getAsString().trim().isEmpty()) return false;
+            if (!obj.has("type") || !obj.get("type").isJsonPrimitive()) return false;
+            obj.get("type").getAsInt();
+            return true;
+        } catch (RuntimeException malformed) {
+            return false;
+        }
+    }
+
     private void parseVodSites(JsonArray sites) {
         sourceBeanList.clear();
         mHomeSource = null;
         mDefaultParse = null;
         SourceBean firstSite = null;
         for (JsonElement opt : sites) {
-            JsonObject obj = (JsonObject) opt;
+            if (!validVodSite(opt)) continue;
+            try {
+            JsonObject obj = opt.getAsJsonObject();
             SourceBean sb = new SourceBean();
             String siteKey = obj.get("key").getAsString().trim();
             sb.setKey(namespace.isEmpty() ? siteKey : namespace + ":" + siteKey);
@@ -707,6 +743,9 @@ public class ApiConfig {
             if (firstSite == null && sb.getHide() == 0)
                 firstSite = sb;
             sourceBeanList.put(sb.getKey(), sb);
+            } catch (RuntimeException malformed) {
+                android.util.Log.w("TVXConfig", "Ignoring invalid VOD site entry");
+            }
         }
         if (repositories == null) {
             mHomeSource = firstSite;

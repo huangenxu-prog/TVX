@@ -377,7 +377,12 @@ public final class Preview2Acceptance extends Instrumentation {
         Class<?> config = loader.loadClass(APP + "api.ApiConfig");
         Object instance = config.getMethod("get").invoke(null);
         waitUntil(() -> main(() -> config.getMethod("getSource", String.class).invoke(instance, "same") != null),
-                90000, "directory did not load the primary source");
+                90000, "directory did not skip empty primary and load a valid source");
+        main(() -> {
+            List<?> sites = (List<?>) config.getMethod("getSourceBeanList").invoke(instance);
+            check(sites.size() == 3, "unexpected primary site count after empty candidate");
+            return null;
+        });
         report.putString("setup", "PASS api=" + android.os.Build.VERSION.SDK_INT
                 + " abi=" + android.os.Build.CPU_ABI);
     }
