@@ -131,6 +131,47 @@ public final class Preview2Acceptance extends Instrumentation {
             });
             runCase("search", () -> search("SearchActivity"));
             runCase("fast_search", () -> search("FastSearchActivity"));
+            runCase("live_line", () -> {
+                main(() -> {
+                    Class<?> parser = loader.loadClass(APP + "util.live.TxtSubscribe");
+                    java.util.LinkedHashMap<String, java.util.LinkedHashMap<String, java.util.ArrayList<String>>> groups
+                            = new java.util.LinkedHashMap<>();
+                    String playlist = "Fixture,#genre#\n"
+                            + "Live fixture," + base + "/missing-live.mp4\n"
+                            + "Live fixture," + base + "/missing-live.mp4\n"
+                            + "Live fixture," + base + "/fixture.mp4\n"
+                            + "Other channel," + base + "/fixture.mp4\n";
+                    parser.getMethod("parse", java.util.LinkedHashMap.class, String.class)
+                            .invoke(null, groups, playlist);
+                    check(groups.get("Fixture").get("Live fixture").size() == 2, "duplicate live URL");
+                    Object json = parser.getMethod("live2JsonArray", java.util.LinkedHashMap.class)
+                            .invoke(null, groups);
+                    Class<?> config = loader.loadClass(APP + "api.ApiConfig");
+                    Object instance = config.getMethod("get").invoke(null);
+                    config.getMethod("loadLives", loader.loadClass("com.google.gson.JsonArray"))
+                            .invoke(instance, json);
+                    Class<?> hawk = loader.loadClass("com.orhanobut.hawk.Hawk");
+                    Method put = hawk.getMethod("put", String.class, Object.class);
+                    Class<?> keys = loader.loadClass(APP + "util.HawkConfig");
+                    put.invoke(null, keys.getField("LIVE_CONNECT_TIMEOUT").get(null), 1);
+                    put.invoke(null, keys.getField("LIVE_PLAYER_TYPE").get(null), 2);
+                    return null;
+                });
+                Activity live = startActivitySync(intent("LivePlayActivity")
+                        .putExtra("groupIndex", 0).putExtra("channelIndex", 0));
+                active = live;
+                waitUntil(() -> main(() -> {
+                    Object channel = read(live, "currentLiveChannelItem");
+                    if (channel == null) return false;
+                    String name = (String) channel.getClass().getMethod("getChannelName").invoke(channel);
+                    int index = (Integer) channel.getClass().getMethod("getSourceIndex").invoke(channel);
+                    Object player = video(live);
+                    return "Live fixture".equals(name) && index == 1 && player != null
+                            && (Boolean) player.getClass().getMethod("isPlaying").invoke(player)
+                            && position(live) >= 500;
+                }), 90000, "live source did not recover on the same channel");
+                close(live);
+            });
             boolean passed = !report.containsKey("failed");
             finish(passed ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report);
         } catch (Throwable error) {

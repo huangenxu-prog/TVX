@@ -64,6 +64,7 @@ import com.github.tvbox.osc.util.LiveChannelFilter;
 import com.github.tvbox.osc.util.HawkUtils;
 import com.github.tvbox.osc.util.PlaybackTaskQueue;
 import com.github.tvbox.osc.util.PlaybackRecovery;
+import com.github.tvbox.osc.util.LiveLineRecovery;
 import com.github.tvbox.osc.util.JavaUtil;
 import com.github.tvbox.osc.util.XmltvEpgUtil;
 import com.github.tvbox.osc.util.live.TxtSubscribe;
@@ -155,7 +156,7 @@ public class LivePlayActivity extends BaseActivity {
     private LiveSettingItemAdapter liveSettingItemAdapter;
     private final LivePlayerManager livePlayerManager = new LivePlayerManager();
     private final ArrayList<Integer> channelGroupPasswordConfirmed = new ArrayList<>();
-    private int currentLiveChangeSourceTimes = 0;
+    private final LiveLineRecovery liveLineRecovery = new LiveLineRecovery();
 
     // Bottom Channel View
     private LinearLayout tvBottomLayout;
@@ -649,7 +650,7 @@ public class LivePlayActivity extends BaseActivity {
     }
 
     private boolean isPlaybackRecoveryAllowed() {
-        return isPlaybackAvailable() && !playbackPaused;
+        return isPlaybackAvailable() && !playbackPaused && !liveLineRecovery.isExhausted();
     }
 
     private void cancelPlaybackChecks() {
@@ -1084,7 +1085,8 @@ public class LivePlayActivity extends BaseActivity {
 
     //节目播放
     private boolean playChannel(int channelGroupIndex, int liveChannelIndex, boolean changeSource) {
-        if ((channelGroupIndex == currentChannelGroupIndex && liveChannelIndex == currentLiveChannelIndex && !changeSource)
+        if ((channelGroupIndex == currentChannelGroupIndex && liveChannelIndex == currentLiveChannelIndex
+                && !changeSource && !liveLineRecovery.isExhausted())
                 || (changeSource && currentLiveChannelItem.getSourceNum() == 1)) {
             showChannelInfo();
             return true;
@@ -1097,6 +1099,7 @@ public class LivePlayActivity extends BaseActivity {
 
         boolean playerChanged = false;
         if (!changeSource) {
+            liveLineRecovery.reset();
             currentChannelGroupIndex = channelGroupIndex;
             currentLiveChannelIndex = liveChannelIndex;
             currentLiveChannelItem = getLiveChannels(currentChannelGroupIndex).get(currentLiveChannelIndex);
@@ -1155,6 +1158,7 @@ public class LivePlayActivity extends BaseActivity {
 
     public void playPreSource() {
         if (!isCurrentLiveChannelValid()) return;
+        liveLineRecovery.reset();
         currentLiveChannelItem.preSource();
         playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true);
     }
@@ -1164,6 +1168,7 @@ public class LivePlayActivity extends BaseActivity {
             return;
         }
         if (!isCurrentLiveChannelValid()) return;
+        liveLineRecovery.reset();
         currentLiveChannelItem.nextSource();
         playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true);
     }
@@ -1502,13 +1507,13 @@ public class LivePlayActivity extends BaseActivity {
                     case VideoView.STATE_BUFFERED:
                         waitingForConnection = false;
                         playbackFailed = false;
-                        currentLiveChangeSourceTimes = 0;
+                        liveLineRecovery.reset();
                         mHandler.removeCallbacks(mConnectTimeoutChangeSourceRun);
                         mHandler.removeCallbacks(mConnectTimeoutReplayRun);
                         scheduleVideoOutputCheck();
                         break;
                     case VideoView.STATE_PLAYING:
-                        currentLiveChangeSourceTimes = 0;
+                        liveLineRecovery.reset();
                         restorePlaybackChecks();
                         break;
                     case VideoView.STATE_ERROR:
@@ -1566,13 +1571,13 @@ public class LivePlayActivity extends BaseActivity {
         @Override
         public void run() {
             if (!isPlaybackRecoveryAllowed() || !isCurrentLiveChannelValid()) return;
-            currentLiveChangeSourceTimes++;
-            if (currentLiveChannelItem.getSourceNum() == currentLiveChangeSourceTimes) {
-                currentLiveChangeSourceTimes = 0;
-                Integer[] groupChannelIndex = getNextChannel(Hawk.get(HawkConfig.LIVE_CHANNEL_REVERSE, false) ? -1 : 1);
-                playChannel(groupChannelIndex[0], groupChannelIndex[1], false);
+            if (liveLineRecovery.onFailure(currentLiveChannelItem.getSourceNum())) {
+                currentLiveChannelItem.nextSource();
+                playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true);
             } else {
-                playNextSource();
+                cancelPlaybackChecks();
+                Toast.makeText(mContext, "当前频道所有线路均播放失败，请手动选择线路或频道",
+                        Toast.LENGTH_LONG).show();
             }
         }
     };
@@ -2043,6 +2048,7 @@ public class LivePlayActivity extends BaseActivity {
         }
         switch (settingGroupIndex) {
             case 0://线路切换
+                liveLineRecovery.reset();
                 currentLiveChannelItem.setSourceIndex(position);
                 playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true);
                 break;
@@ -2050,6 +2056,7 @@ public class LivePlayActivity extends BaseActivity {
                 livePlayerManager.changeLivePlayerScale(mVideoView, position, currentLiveChannelItem.getChannelName());
                 break;
             case 2://播放解码
+                liveLineRecovery.reset();
                 mVideoView.release();
                 liveDecodeFallbackTimes = 0;
                 mHandler.removeCallbacks(mCheckVideoOutputRun);
