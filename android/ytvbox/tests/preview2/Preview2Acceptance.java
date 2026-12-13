@@ -196,6 +196,56 @@ public final class Preview2Acceptance extends Instrumentation {
                     main(() -> { abandon.invoke(localConfig); return null; });
                 }
             });
+            runCase("crawler_budget", () -> {
+                Class<?> repositories = loader.loadClass(APP + "api.VodRepositories");
+                Class<?> callbackType = loader.loadClass(APP + "api.VodRepositories$Callback");
+                Object registry = main(repositories::newInstance);
+                Method replace = repositories.getDeclaredMethod("replace", List.class);
+                replace.setAccessible(true);
+                Method load = repositories.getMethod("load", String.class, callbackType);
+                Method owner = repositories.getDeclaredMethod("owner", String.class);
+                owner.setAccessible(true);
+                List<String> addresses = new java.util.ArrayList<>();
+                addresses.add(base + "/light-declared-jar");
+                for (int i = 0; i < 9; i++) addresses.add(base + "/heavy-" + i);
+                List<?> ids = main(() -> {
+                    replace.invoke(registry, addresses);
+                    return (List<?>) repositories.getMethod("ids").invoke(registry);
+                });
+                try {
+                    for (int i = 0; i < ids.size(); i++) {
+                        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                        java.util.concurrent.atomic.AtomicReference<List<?>> result =
+                                new java.util.concurrent.atomic.AtomicReference<>();
+                        Object listener = java.lang.reflect.Proxy.newProxyInstance(loader,
+                                new Class<?>[]{callbackType}, (proxy, method, args) -> {
+                                    if ("complete".equals(method.getName())) {
+                                        result.set((List<?>) args[0]);
+                                        done.countDown();
+                                    }
+                                    return null;
+                                });
+                        String id = (String) ids.get(i);
+                        main(() -> { load.invoke(registry, id, listener); return null; });
+                        check(done.await(35, java.util.concurrent.TimeUnit.SECONDS), "crawler budget callback timed out");
+                        List<?> sites = result.get();
+                        check(sites != null && sites.size() == 1, "lost usable site at budget index " + i);
+                        String key = (String) sites.get(0).getClass().getMethod("getKey").invoke(sites.get(0));
+                        check(key.endsWith(i == 0 || i == 9 ? ":http" : ":crawler"), "wrong site retained " + key);
+                    }
+                    main(() -> {
+                        List<?> entries = (List<?>) read(registry, "entries");
+                        int heavy = 0;
+                        for (Object entry : entries) if ((Boolean) read(entry, "heavy")) heavy++;
+                        check(heavy == 8, "unexpected heavy owner count " + heavy);
+                        check(owner.invoke(registry, ids.get(1) + ":crawler") != null, "active owner evicted");
+                        check(owner.invoke(registry, ids.get(9) + ":http") != null, "mixed HTTP owner lost");
+                        return null;
+                    });
+                } finally {
+                    main(() -> { replace.invoke(registry, java.util.Collections.emptyList()); return null; });
+                }
+            });
             runCase("wide_directory", () -> {
                 Class<?> repositories = loader.loadClass(APP + "api.VodRepositories");
                 Class<?> callbackType = loader.loadClass(APP + "api.VodRepositories$Callback");

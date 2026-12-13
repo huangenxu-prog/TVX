@@ -171,15 +171,12 @@ public final class VodRepositories {
     }
 
     private boolean reserveHeavy(Entry entry, ApiConfig config) {
-        boolean heavy = !config.getSpider().isEmpty();
-        for (SourceBean site : config.getSourceBeanList()) {
-            if (site.getType() == 3) { heavy = true; break; }
-        }
+        boolean heavy = config.hasCrawlerSites() || config.hasJarParsers();
         if (!heavy) return true;
         int used = 0;
         for (Entry item : entries) if (item.heavy) used++;
         if (used >= MAX_HEAVY_OWNERS) {
-            android.util.Log.w("TVXRepositories", "Crawler owner budget reached; deferring " + entry.id);
+            android.util.Log.w("TVXRepositories", "Crawler owner budget reached; deferring crawler sites of " + entry.id);
             return false;
         }
         entry.heavy = true;
@@ -202,8 +199,11 @@ public final class VodRepositories {
             @Override public void success() {
                 main.post(() -> {
                     if (entry.loading != config || !entries.contains(entry)) return;
-                    if (!reserveHeavy(entry, config)) { done(false); return; }
-                    if (config.getSpider().isEmpty()) done(true);
+                    if (!reserveHeavy(entry, config)) {
+                        done(config.retainHttpSitesWithoutCrawler());
+                        return;
+                    }
+                    if (!entry.heavy || config.getSpider().isEmpty()) done(true);
                     else config.loadJar(false, config.getSpider(), new ApiConfig.LoadConfigCallback() {
                         @Override public void success() { done(true); }
                         @Override public void retry() { done(false); }

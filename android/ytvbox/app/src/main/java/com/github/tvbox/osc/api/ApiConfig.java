@@ -965,6 +965,43 @@ public class ApiConfig {
         return spider;
     }
 
+    /** A declared JAR is not necessarily used by any site or parser. */
+    boolean hasCrawlerSites() {
+        for (SourceBean site : sourceBeanList.values()) {
+            if (site.getType() == 3) return true;
+        }
+        return false;
+    }
+
+    boolean hasJarParsers() {
+        for (ParseBean parser : parseBeanList) {
+            if (parser.getType() == 2 || parser.getType() == 3) return true;
+        }
+        return false;
+    }
+
+    /** Only called before a secondary owner is published. Never evict an existing source. */
+    boolean retainHttpSitesWithoutCrawler() {
+        if (repositories != null || hasJarParsers()) return false;
+        boolean hasHttp = false;
+        for (SourceBean site : sourceBeanList.values()) {
+            int type = site.getType();
+            if (type == 0 || type == 1 || type == 4) { hasHttp = true; break; }
+        }
+        if (!hasHttp) return false;
+        java.util.Iterator<SourceBean> iterator = sourceBeanList.values().iterator();
+        while (iterator.hasNext()) {
+            int type = iterator.next().getType();
+            if (type != 0 && type != 1 && type != 4) iterator.remove();
+        }
+        mHomeSource = null;
+        for (SourceBean site : sourceBeanList.values()) {
+            if (site.getHide() == 0) { mHomeSource = site; break; }
+        }
+        spider = "";
+        return true;
+    }
+
     public Spider getCSP(SourceBean sourceBean) {
         ApiConfig owner = forSource(sourceBean.getKey());
         if (owner != this) return owner.getCSP(sourceBean);

@@ -26,6 +26,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(self.config("discovery-extra", ("extra",)))
         if uri.path == "/offline":
             return self.reply({}, 503)
+        if uri.path == "/light-declared-jar":
+            config = self.config("light", ("http",))
+            config["spider"] = base + "/missing-fixture.jar"
+            return self.reply(config)
+        if re.fullmatch(r"/heavy-\d+", uri.path):
+            config = {"sites": [{"key": "crawler", "name": "Controlled metadata only",
+                                 "type": 3, "api": "csp_Fixture"}]}
+            if uri.path == "/heavy-8":
+                config["sites"].extend(self.config("mixed", ("http",))["sites"])
+            return self.reply(config)
         if re.fullmatch(r"/wide-\d+", uri.path):
             time.sleep(0.5)
             return self.reply(self.config(uri.path[1:], ("wide",)))

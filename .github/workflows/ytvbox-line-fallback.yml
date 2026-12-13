@@ -186,7 +186,7 @@ jobs:
           from pathlib import Path
           import re
           text = Path("preview2-evidence/instrumentation.txt").read_text()
-          cases = ["discovery", "line", "site", "repository", "timeout", "resume_and_pause", "exit", "search", "fast_search", "local_config", "wide_directory", "live_line"]
+          cases = ["discovery", "line", "site", "repository", "timeout", "resume_and_pause", "exit", "search", "fast_search", "local_config", "crawler_budget", "wide_directory", "live_line"]
           for case in cases:
               assert re.search(r"^INSTRUMENTATION_RESULT: " + re.escape(case) + r"=PASS\s*$", text, re.M), case
           assert re.search(r"^INSTRUMENTATION_RESULT: setup=PASS api=", text, re.M), "setup"
