@@ -38,3 +38,11 @@
 - 读取用户四份原始文件并按公开配置重新生成五份 assets，排除含 Cookie/Token 字段或疑似鉴权参数的记录。保留数量：点播 184/196，TV8 16，自用 22，直播非空行 1913/2010。保留数量不代表有效或版权已验证；未主动访问第三方服务。详细筛选计数：{"vod.sites":{"original":196,"retained":184},"vod.lives":{"original":14,"retained":14},"vod.parses":{"original":15,"retained":15},"vod.rules":{"original":6,"retained":6},"vod.doh":{"original":7,"retained":7},"vod.flags":{"original":33,"retained":33},"vod.ijk":{"original":2,"retained":2},"vod.ads":{"original":1,"retained":1},"tv8.storeHouse":{"original":16,"retained":16},"tv8.urls":{"original":16,"retained":16},"warehouse.urls":{"original":22,"retained":22},"live":{"original":2010,"retained":1913}}。
 - 构建及实际自动初始化验收待新 CI；不部署；真实 Android 6 真机及第三方片源有效性仍待核实；不冒称可交付。
 - 当前交接：上述源码提交及本日志为新候选基准；检查后续 CI 和实际 APK assets。
+
+## 2026-12-13 13:18:09.000 +08:00 — 恢复用户原始配置
+
+- 授权：用户明确要求撤销基于 Cookie/Token/URL 参数名称的业务过滤，恢复原始记录；项目负责人决定业务范围，技术实现不擅自删减；不绕过第三方访问控制。
+- 基准及回滚点：`a2a0d85c312f92f73139436f56d7582c1f0aff3a`；源码完整 SHA：`0edb9b71b4d111c8f678af7030afb4b3a459117b`；接管方 ChatGPT；仅 rebuild/ytvbox-preview1。
+- 实际改动：从四份原始文件重新读取全部行，恢复原始点播 196 站、TV8 16 组、补充仓库 22 条及直播 2010 非空行（恢复此前删除的 12 个点播站点和 97 行直播配置）。Cookie/Token 字段指向本机 URL；配置中的正常 URL 参数按原文保留。不修改 UI、播放器、业务功能或代理权限。文件读取接口可能统一换行，不声称原始字节哈希一致。
+- 验收：原始结构及数量核对通过，未实测外部片源；第50轮 [49070225774](https://github.com/huangenxu-prog/TVX/actions/runs/49070225774) 核查时 unit/Android 成功，运行验收未完成。候选等待该轮结果，不中断现有 CI。无部署；新 APK 尚未构建。
+- 当前交接：以本次候选及日志作为下一合入目标，核实第50轮结果后继续；用户原始片源实际可用性和 Android 6 真机待验收。
