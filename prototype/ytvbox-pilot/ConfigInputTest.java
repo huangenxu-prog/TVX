@@ -2,6 +2,7 @@ import com.github.tvbox.osc.util.ConfigInput;
 
 public final class ConfigInputTest {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+    private static void check(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
     public static void main(String[] args) {
         String remote = "https://example.invalid/a?x=./a&y=//b";
         check(ConfigInput.location(remote).equals(remote));
