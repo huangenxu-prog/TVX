@@ -29,6 +29,7 @@ public final class VodSearchSession {
         final String title;
         final Listener listener;
         boolean loadingRepositories;
+        boolean repositoryRequestInFlight;
         final java.util.Set<String> visitedRepositories = new java.util.HashSet<>();
         int running;
 
@@ -58,22 +59,21 @@ public final class VodSearchSession {
                 : java.util.Collections.emptyList();
         request.loadingRepositories = !repositories.isEmpty();
         enqueue(request, primary);
-        if (request.loadingRepositories) loadRepository(request);
     }
 
     private void loadRepository(Request request) {
-        if (request != current) return;
+        if (request != current || request.repositoryRequestInFlight) return;
         for (String id : ApiConfig.get().repositories().ids()) {
             if (!request.visitedRepositories.add(id)) continue;
+            request.repositoryRequestInFlight = true;
             ApiConfig.get().repositories().load(id, sites -> {
                 if (request != current) return;
+                request.repositoryRequestInFlight = false;
                 enqueue(request, sites);
-                loadRepository(request);
             });
             return;
         }
         request.loadingRepositories = false;
-        dispatch(request);
     }
 
     private void enqueue(Request request, List<SourceBean> sites) {
@@ -99,7 +99,11 @@ public final class VodSearchSession {
                 }
             });
         }
-        if (request == current && request.running == 0 && !request.loadingRepositories) {
+        // Do not accumulate all sites from dozens of repositories in memory.
+        // Prefetch the next repository only as the current site's queue drains.
+        if (request == current && request.loadingRepositories && !request.repositoryRequestInFlight
+                && request.pending.size() <= 5) loadRepository(request);
+        if (request == current && request.running == 0 && request.pending.isEmpty() && !request.loadingRepositories) {
             cancel();
             request.listener.complete();
         }

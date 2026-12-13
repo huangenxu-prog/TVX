@@ -45,13 +45,16 @@ public final class Preview2Acceptance extends Instrumentation {
                     Object adapter = fragment.getField("homeHotVodAdapter").get(null);
                     if (adapter == null) return false;
                     List<?> cards = (List<?>) adapter.getClass().getMethod("getData").invoke(adapter);
+                    String first = null, second = null;
                     for (Object card : cards) {
                         String title = (String) card.getClass().getField("name").get(card);
                         String key = (String) card.getClass().getField("sourceKey").get(card);
-                        if ("TVX Fixture discover".equals(title) && key != null && key.startsWith("tvx@")) return true;
+                        if (key == null || !key.startsWith("tvx@")) continue;
+                        if ("TVX Fixture discover".equals(title)) first = key;
+                        if ("TVX Fixture discover-extra".equals(title)) second = key;
                     }
-                    return false;
-                }), 90000, "no cross-repository recommendation card");
+                    return first != null && second != null && !first.equals(second);
+                }), 90000, "expected recommendation cards from two independent secondary repositories");
                 String[] target = main(() -> {
                     Object adapter = fragment.getField("homeHotVodAdapter").get(null);
                     List<?> cards = (List<?>) adapter.getClass().getMethod("getData").invoke(adapter);

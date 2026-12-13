@@ -13,7 +13,7 @@ class Handler(BaseHTTPRequestHandler):
         params = parse_qs(uri.query)
         base = self.server.base
         if uri.path == "/directory":
-            return self.reply({"storeHouse": [{"sourceUrl": name} for name in ("primary-group", "offline", "secondary-group")]})
+            return self.reply({"storeHouse": [{"sourceUrl": name} for name in ("primary-group", "offline", "secondary-group", "discovery-extra")]})
         if uri.path == "/primary-group":
             return self.reply({"urls": [{"url": "directory"}, {"url": "primary"}]})
         if uri.path == "/secondary-group":
@@ -22,6 +22,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(self.config("primary", ("same", "local", "invalid")))
         if uri.path == "/secondary":
             return self.reply(self.config("secondary", ("same",)))
+        if uri.path == "/discovery-extra":
+            return self.reply(self.config("discovery-extra", ("extra",)))
         if uri.path == "/offline":
             return self.reply({}, 503)
         if re.fullmatch(r"/wide-\d+", uri.path):
@@ -62,6 +64,8 @@ class Handler(BaseHTTPRequestHandler):
     def sources(self, repository, site):
         if repository == "secondary":
             return {name: ("fixture.mp4",) for name in ("warehouse", "resume", "cancel", "aggregate", "discover")}
+        if repository == "discovery-extra":
+            return {"discover-extra": ("fixture.mp4",)}
         if site == "local":
             return {"site": ("fixture.mp4",), "aggregate": ("fixture.mp4",),
                     "warehouse": ("missing-site.mp4",)}

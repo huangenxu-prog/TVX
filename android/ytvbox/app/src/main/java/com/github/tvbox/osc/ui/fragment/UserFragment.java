@@ -115,6 +115,8 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     private ImgUtil.Style style;
     @Override
     protected void init() {
+        discoveryStarted = false;
+        discoveryGroups = null;
         EventBus.getDefault().register(this);
         tvDrive = findViewById(R.id.tvDrive);
         tvLive = findViewById(R.id.tvLive);
@@ -357,7 +359,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         discoveryStarted = true;
         SourceBean primary = ApiConfig.get().getHomeSourceBean();
         List<SourceBean> candidates = discoverySites(ApiConfig.get().getSourceBeanList(),
-                Hawk.get(HawkConfig.HOME_REC, 0) == 1 ? primary.getKey() : null);
+                Hawk.get(HawkConfig.HOME_REC, 0) == 1 && primary != null ? primary.getKey() : null);
         SourceViewModel vm = new ViewModelProvider(this).get(SourceViewModel.class);
         SearchGroups<Movie.Video> groups = new SearchGroups<>();
         discoveryGroups = groups;
@@ -365,7 +367,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             if (card != null) groups.add(discoveryEntry(card));
         }
         appendDiscovery(adapter, vm, candidates, groups, 0, () ->
-                discoverRepository(adapter, vm, groups, new java.util.HashSet<>()));
+                discoverRepository(adapter, vm, groups, new java.util.HashSet<>(), 0));
     }
 
     private SearchGroups.Entry<Movie.Video> discoveryEntry(Movie.Video card) {
@@ -379,8 +381,10 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     }
 
     private void discoverRepository(HomeHotVodAdapter adapter, SourceViewModel vm,
-                                    SearchGroups<Movie.Video> groups, java.util.Set<String> visited) {
-        if (!discoveryActive(adapter) || visited.size() >= 4) return;
+                                    SearchGroups<Movie.Video> groups, java.util.Set<String> visited,
+                                    int contributingRepositories) {
+        // Keep startup bounded, but allow a second independent repository to contribute.
+        if (!discoveryActive(adapter) || visited.size() >= 6 || contributingRepositories >= 2) return;
         com.github.tvbox.osc.api.VodRepositories repositories = ApiConfig.get().repositories();
         List<String> ids = repositories.ids();
         if (!ids.isEmpty()) java.util.Collections.rotate(ids,
@@ -390,8 +394,14 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             repositories.load(id, sites -> {
                 if (!discoveryActive(adapter)) return;
                 List<SourceBean> candidates = discoverySites(sites, null);
-                if (candidates.isEmpty()) discoverRepository(adapter, vm, groups, visited);
-                else appendDiscovery(adapter, vm, candidates, groups, 0, () -> {});
+                if (candidates.isEmpty()) {
+                    discoverRepository(adapter, vm, groups, visited, contributingRepositories);
+                } else {
+                    int before = adapter.getData().size();
+                    appendDiscovery(adapter, vm, candidates, groups, 0, () ->
+                            discoverRepository(adapter, vm, groups, visited,
+                                    contributingRepositories + (adapter.getData().size() > before ? 1 : 0)));
+                }
             });
             return;
         }
