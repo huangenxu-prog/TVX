@@ -29,3 +29,12 @@
 - 上一轮 CI：[49064513329](https://github.com/huangenxu-prog/TVX/actions/runs/49064513329)，状态 in_progress / pending。候选尚未验收，无新 APK 或部署。
 - 遗留：原始四份配置含第三方聚合与直播地址，未确认全部合法接入权限，不冒称已内置或实播；先验证直接打包及默认直播路径。正式片源、重型仓库动态调度、真实 Android 6 真机仍待完成。
 - 当前交接：源码候选 b67d858e7da1dc70e3a0e7a155c14139ed221ae8，若前轮仍运行则不抢占构建，待前轮通过后以该日志提交作为合入目标。
+
+## 2026-12-13 13:09:44.000 +08:00 — 内置片源资源打包修复
+
+- 用户明确授权提供的配置用于 TVX 及公开仓库；不提交凭据，不执行第三方访问控制绕过。冻结 UI、播放器、遥控器交互。
+- 基准及回滚点：`eb4e7dc080673aa02b633e59b4cdb11083e32bd2`；完整源码 SHA：`f028941820036895653ddfdee262520aeddbf683`；接管方 ChatGPT；仅授权分支。
+- 第49轮 [49069677880](https://github.com/huangenxu-prog/TVX/actions/runs/49069677880)：unit 成功，Android 主 APK 编译成功，受控资源 APK 检查失败（缺 assets/__tvx_builtin__/tv8.json），运行测试跳过。资源目录改用 tvx_builtin，统一运行时及 CI 路径。根因推测为 Android 忽略下划线开头的资产目录，待新构建确认。
+- 读取用户四份原始文件并按公开配置重新生成五份 assets，排除含 Cookie/Token 字段或疑似鉴权参数的记录。保留数量：点播 184/196，TV8 16，自用 22，直播非空行 1913/2010。保留数量不代表有效或版权已验证；未主动访问第三方服务。详细筛选计数：{"vod.sites":{"original":196,"retained":184},"vod.lives":{"original":14,"retained":14},"vod.parses":{"original":15,"retained":15},"vod.rules":{"original":6,"retained":6},"vod.doh":{"original":7,"retained":7},"vod.flags":{"original":33,"retained":33},"vod.ijk":{"original":2,"retained":2},"vod.ads":{"original":1,"retained":1},"tv8.storeHouse":{"original":16,"retained":16},"tv8.urls":{"original":16,"retained":16},"warehouse.urls":{"original":22,"retained":22},"live":{"original":2010,"retained":1913}}。
+- 构建及实际自动初始化验收待新 CI；不部署；真实 Android 6 真机及第三方片源有效性仍待核实；不冒称可交付。
+- 当前交接：上述源码提交及本日志为新候选基准；检查后续 CI 和实际 APK assets。
