@@ -417,7 +417,8 @@ public final class Preview2Acceptance extends Instrumentation {
                 Class<?> sourceType = loader.loadClass(APP + "bean.SourceBean");
                 Class<?> spiderType = loader.loadClass("com.github.catvod.crawler.Spider");
                 Class<?> configType = loader.loadClass(APP + "api.ApiConfig");
-                Object registry = main(registryType::newInstance);
+                Object root = configType.getMethod("get").invoke(null);
+                Object registry = configType.getMethod("repositories").invoke(root);
                 Method replace = registryType.getDeclaredMethod("replace", List.class);
                 Method owner = registryType.getDeclaredMethod("owner", String.class);
                 replace.setAccessible(true);
@@ -458,6 +459,9 @@ public final class Preview2Acceptance extends Instrumentation {
                             Object closed = getCsp.invoke(previousOwner, previousSite);
                             check("com.github.catvod.crawler.SpiderNull".equals(closed.getClass().getName()),
                                     "retired owner still creates spiders");
+                            Object stale = getCsp.invoke(root, previousSite);
+                            check("com.github.catvod.crawler.SpiderNull".equals(stale.getClass().getName()),
+                                    "retired site incorrectly routed to new owner");
                         }
                         String search = (String) spiderType.getMethod("searchContent", String.class, boolean.class)
                                 .invoke(crawler, "TVX Fixture crawler", false);
@@ -476,12 +480,27 @@ public final class Preview2Acceptance extends Instrumentation {
                         Object[] proxy = (Object[]) configType.getMethod("proxyLocal", java.util.Map.class)
                                 .invoke(config, params);
                         check(proxy != null && Integer.valueOf(200).equals(proxy[0]), "crawler proxy failed");
+                        if (cycle == 1) {
+                            Activity playerActivity = startPlayerForSource(id + ":crawler", "crawler", "fixture.mp4");
+                            awaitPlaying(playerActivity, id + ":crawler", "line1", 1500);
+                            close(playerActivity);
+                        }
                         previous = crawler;
                         previousOwner = config;
                         previousSite = site;
                     }
                 } finally {
                     main(() -> { replace.invoke(registry, java.util.Collections.emptyList()); return null; });
+                }
+                if (previousSite != null) {
+                    Object stale = getCsp.invoke(root, previousSite);
+                    check("com.github.catvod.crawler.SpiderNull".equals(stale.getClass().getName()),
+                            "unregistered site routed to primary");
+                    java.util.HashMap<String, String> params = new java.util.HashMap<>();
+                    params.put("siteKey", (String) sourceType.getMethod("getKey").invoke(previousSite));
+                    params.put("do", "jar");
+                    check(configType.getMethod("proxyLocal", java.util.Map.class).invoke(root, params) == null,
+                            "unregistered secondary proxy routed to primary");
                 }
             });
             boolean passed = !report.containsKey("failed");
@@ -542,6 +561,10 @@ public final class Preview2Acceptance extends Instrumentation {
     }
 
     private Activity startPlayer(String title, String... media) throws Exception {
+        return startPlayerForSource("same", title, media);
+    }
+
+    private Activity startPlayerForSource(String sourceKey, String title, String... media) throws Exception {
         JSONObject vod = new JSONObject();
         vod.put("id", title);
         vod.put("name", "TVX Fixture " + title);
@@ -551,7 +574,7 @@ public final class Preview2Acceptance extends Instrumentation {
         vod.put("director", "Fixture Director");
         vod.put("area", "测试");
         vod.put("lang", "测试");
-        vod.put("sourceKey", "same");
+        vod.put("sourceKey", sourceKey);
         vod.put("playFlag", "line1");
         vod.put("playGroupCount", 20);
         JSONObject series = new JSONObject();
@@ -567,7 +590,7 @@ public final class Preview2Acceptance extends Instrumentation {
         Class<?> gson = loader.loadClass("com.google.gson.Gson");
         Serializable input = (Serializable) gson.getMethod("fromJson", String.class, Class.class)
                 .invoke(gson.newInstance(), vod.toString(), info);
-        Intent launch = intent("PlayActivity").putExtra("sourceKey", "same").putExtra("VodInfo", input);
+        Intent launch = intent("PlayActivity").putExtra("sourceKey", sourceKey).putExtra("VodInfo", input);
         active = startActivitySync(launch);
         return active;
     }

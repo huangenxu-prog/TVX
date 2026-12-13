@@ -10,6 +10,7 @@ import com.github.catvod.crawler.JarLoader;
 import com.github.catvod.crawler.JsLoader;
 import com.github.catvod.crawler.pyLoader;
 import com.github.catvod.crawler.Spider;
+import com.github.catvod.crawler.SpiderNull;
 import com.github.catvod.crawler.python.IPyLoader;
 import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.base.App;
@@ -70,6 +71,7 @@ import com.github.tvbox.osc.util.LOG;
 public class ApiConfig {
     private static volatile ApiConfig instance;
     private final String namespace;
+    private volatile boolean retired;
     private final VodRepositories repositories;
 
     public VodRepositories repositories() { return repositories; }
@@ -391,6 +393,7 @@ public class ApiConfig {
     }
 
     void abandonVodRepository() {
+        retired = true;
         configRequests.invalidate();
         jarRequests.invalidate();
         OkGo.getInstance().cancelTag(configRequestTag);
@@ -1052,7 +1055,11 @@ public class ApiConfig {
     }
 
     public Spider getCSP(SourceBean sourceBean) {
-        ApiConfig owner = forSource(sourceBean.getKey());
+        if (retired || sourceBean == null) return new SpiderNull();
+        String key = sourceBean.getKey();
+        ApiConfig owner = forSource(key);
+        if (key != null && key.startsWith("tvx@")
+                && (owner.retired || owner.sourceBeanList.get(key) != sourceBean)) return new SpiderNull();
         if (owner != this) return owner.getCSP(sourceBean);
         if (sourceBean.getApi().endsWith(".js") || sourceBean.getApi().contains(".js?")){
             return jsLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());
@@ -1068,8 +1075,11 @@ public class ApiConfig {
     }
 	
     public Object[] proxyLocal(Map<String,String> param) {
+        if (retired || param == null) return null;
         String siteKey = param.get("siteKey");
         ApiConfig owner = forSource(siteKey);
+        if (siteKey != null && siteKey.startsWith("tvx@")
+                && (owner.retired || !owner.sourceBeanList.containsKey(siteKey))) return null;
         if (owner != this) return owner.proxyLocal(param);
         if ("js".equals(param.get("do"))) {
             return jsLoader.proxyInvoke(param);
