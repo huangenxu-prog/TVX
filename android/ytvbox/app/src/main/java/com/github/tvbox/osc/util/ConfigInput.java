@@ -27,7 +27,19 @@ public final class ConfigInput {
     }
 
     public static boolean isLocal(String address) {
-        return address.startsWith("clan://localhost/") || address.startsWith("file://");
+        if (address == null) return false;
+        if (address.startsWith("clan://localhost/") || address.startsWith("file://")) return true;
+        // A directory resolves its relative child paths through the same local file server.
+        // Treat those aliases as local too; otherwise stale on-disk HTTP cache wins on reload.
+        try {
+            java.net.URI uri = java.net.URI.create(address.split(";pk;", 2)[0]);
+            return "http".equalsIgnoreCase(uri.getScheme())
+                    && ("127.0.0.1".equals(uri.getHost()) || "localhost".equalsIgnoreCase(uri.getHost()))
+                    && uri.getUserInfo() == null && uri.getPath() != null
+                    && uri.getPath().startsWith("/file/");
+        } catch (IllegalArgumentException ignored) {
+            return false;
+        }
     }
 
     /** Strip only leading BOM, whitespace and comments; preserve quoted content. */

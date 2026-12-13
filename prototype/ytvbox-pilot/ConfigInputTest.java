@@ -12,6 +12,11 @@ public final class ConfigInputTest {
         check(ConfigInput.location("file:///private/a.json").equals("file:///private/a.json"));
         check(ConfigInput.isLocal(ConfigInput.location("/sdcard/TVX/1.json")));
         check(!ConfigInput.isLocal(remote));
+        check(ConfigInput.isLocal("http://127.0.0.1:9978/file/TVX/1.json"));
+        check(ConfigInput.isLocal("http://localhost:9980/file/TVX/1.json;pk;key"));
+        check(!ConfigInput.isLocal("http://127.0.0.1:9978/proxy?file=/file/1.json"));
+        check(!ConfigInput.isLocal("http://127.0.0.1.example.invalid/file/1.json"));
+        check(!ConfigInput.isLocal("http://127.0.0.1@example.invalid/file/1.json"));
         String json = "{\"url\":\"" + remote + "\"}";
         check(ConfigInput.plainObject("\uFEFF // first\n /* second */ \r\n" + json).equals(json));
         check(ConfigInput.plainObject("encoded**abc") == null);

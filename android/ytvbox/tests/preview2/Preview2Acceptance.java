@@ -147,7 +147,10 @@ public final class Preview2Acceptance extends Instrumentation {
                 java.io.File file = new java.io.File(android.os.Environment.getExternalStorageDirectory(),
                         "tvx-local-fixture-" + SystemClock.elapsedRealtime() + ".txt");
                 try {
-                    for (String key : new String[]{"first", "updated"}) {
+                    Class<?> manager = loader.loadClass(APP + "server.ControlManager");
+                    String address = main(() -> (String) manager.getMethod("getAddress", boolean.class)
+                            .invoke(manager.getMethod("get").invoke(null), true));
+                    for (String key : new String[]{"first", "updated", "alias_first", "alias_updated"}) {
                         String body = "\uFEFF// local fixture\n" + new JSONObject().put("sites", new JSONArray()
                                 .put(new JSONObject().put("key", key).put("name", key).put("type", 1)
                                         .put("api", base + "/cms/secondary/same"))).toString();
@@ -164,7 +167,9 @@ public final class Preview2Acceptance extends Instrumentation {
                                     return null;
                                 });
                         main(() -> {
-                            load.invoke(localConfig, "file://" + file.getAbsolutePath(), listener);
+                            String location = key.startsWith("alias_") ? address + "file/" + file.getName()
+                                    : "file://" + file.getAbsolutePath();
+                            load.invoke(localConfig, location, listener);
                             return null;
                         });
                         check(done.await(30, java.util.concurrent.TimeUnit.SECONDS) && ok.get(),
