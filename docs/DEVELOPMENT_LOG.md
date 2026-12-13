@@ -1,0 +1,22 @@
+# TVX 统一研发日志
+
+2026-12-13（北京时间）建立总记录入口。保留原专项文档及 Git 历史，不把提交说明当验收证明。
+
+## 当前交接基准
+
+- 唯一授权研发分支：`rebuild/ytvbox-preview1`；基准及回滚点：`c43834e154c64e64fb350b36728757af0e446c37`。每轮开始核对实际 HEAD。客户端 android/ytvbox/，冻结已认可的布局、详情、播放器及遥控器交互。
+- 本轮授权：用户要求所有研发项目强制记录；仅新增文档，无业务代码修改，不主动请求构建、部署或合并 main。
+- 此前源码进展（由最新10条 Git 提交说明补录，非逐项重新验收）：
+  - 2026-12-13T04:01:43Z UTC | `c43834e154c64e64fb350b36728757af0e446c37` | Fix built-in asset unit test assertion overload
+  - 2026-12-13T03:48:46Z UTC | `adef2519090c47deb434484692a83d291a5730a6` | Enable private packaged VOD and live defaults on first launch; local-only asset route and controlled APK embedding acceptance
+  - 2026-12-13T03:40:06Z UTC | `76975917c07c524706192e4e9014021e4d853ac8` | Bound aggregate crawler search workers across timeouts and test cancellation-resistant plugins
+  - 2026-12-13T03:15:41Z UTC | `3faef5665eb7b8d5bb745045d8c5cdfdfe01f791` | Invoke retired JAR crawler cancellation and destruction on bounded background cleanup; assert real plugin hooks
+  - 2026-12-13T03:12:19Z UTC | `ac4828c80a026d470486965b1d63029670f84ba4` | Reject stale secondary source routing after retirement and verify actual controlled JAR-backed playback
+  - 2026-12-13T03:08:41Z UTC | `d729adc11fddb1eead623b1a5e9953ca4b27fda6` | Exercise actual test-only DEX crawler download, init, source operations and close/reload on API28
+  - 2026-12-13T02:53:24Z UTC | `bea64ab7af581bc08987d65446d541e4f0b8eca9` | Fence retired JAR and spider publications across repository cancellation; verify clear and close lifecycle
+  - 2026-12-13T02:45:07Z UTC | `55129aa57fcf3cba755188dc6b38ff5533f452aa` | Resolve unloaded registered secondary owners for history and favorite details without changing source identity
+  - 2026-12-13T02:42:02Z UTC | `9db32a8c292a3657532693530181d7c6e0e69525` | Skip empty multi-repository leaves and isolate malformed VOD site rows; extend controlled directory regression
+  - 2026-12-13T02:39:29Z UTC | `15be466d6842c39030ce020572736ef1e80a499a` | Preserve independent HTTP sources after terminal secondary JAR failure and retire idle JAR executor threads
+- 基准 CI：片源准备 [49064513311](https://github.com/huangenxu-prog/TVX/actions/runs/49064513311) 成功；集成线路回退 [49064513329](https://github.com/huangenxu-prog/TVX/actions/runs/49064513329) 核查时运行中。未核实当前 APK 产物或实际用户片源播放，模拟器验收不等于电视真机验收。
+- 待完成：按已授权任务继续验证内置用户授权源、真实解析与播放、跨仓推荐/聚合搜索、多线路回退、ARM32 APK 及真机。未重新核验全部历史改动和部署，不能冒称完成。
+- 后续每轮追加：北京时间、用户授权、基准及完整源码 SHA、修改范围、已完成与待完成、实际测试/CI 链接、构建版本与产物、部署状态、回滚点。记录未提交不得报告该轮研发完成。
