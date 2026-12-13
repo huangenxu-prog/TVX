@@ -1,0 +1,21 @@
+import com.github.tvbox.osc.util.ConfigInput;
+
+public final class ConfigInputTest {
+    private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+    public static void main(String[] args) {
+        String remote = "https://example.invalid/a?x=./a&y=//b";
+        check(ConfigInput.location(remote).equals(remote));
+        check(ConfigInput.location("./TVX/1.json").equals("clan://localhost/TVX/1.json"));
+        check(ConfigInput.location("file:///storage/emulated/0/TVX/live.txt").equals("clan://localhost/TVX/live.txt"));
+        check(ConfigInput.location("/sdcard/TVX/tv8.json").equals("clan://localhost/TVX/tv8.json"));
+        check(ConfigInput.location("file://TVX/1.json").equals("clan://localhost/TVX/1.json"));
+        check(ConfigInput.location("file:///private/a.json").equals("file:///private/a.json"));
+        check(ConfigInput.isLocal(ConfigInput.location("/sdcard/TVX/1.json")));
+        check(!ConfigInput.isLocal(remote));
+        String json = "{\"url\":\"" + remote + "\"}";
+        check(ConfigInput.plainObject("\uFEFF // first\n /* second */ \r\n" + json).equals(json));
+        check(ConfigInput.plainObject("encoded**abc") == null);
+        check(ConfigInput.plainObject("/* unterminated") == null);
+        System.out.println("CONFIG_INPUT_OK");
+    }
+}

@@ -26,6 +26,9 @@ public class TxtSubscribe {
      * @param catchupMap 可选: 输出 m3u 里每个源地址对应的 catchup-source 回看模板
      */
     public static void parse(LinkedHashMap<String, LinkedHashMap<String, ArrayList<String>>> linkedHashMap, String str, Map<String, String> catchupMap) {
+        if (str == null) return;
+        str = str.trim();
+        if (str.startsWith("\uFEFF")) str = str.substring(1).trim();
         if (str.startsWith("#EXTM3U")) {
             parseM3u(linkedHashMap, str, catchupMap);
         } else {

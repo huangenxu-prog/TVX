@@ -22,6 +22,7 @@ import com.github.tvbox.osc.bean.Doh;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.ui.activity.HomeActivity;
 import com.github.tvbox.osc.util.AES;
+import com.github.tvbox.osc.util.ConfigInput;
 import com.github.tvbox.osc.util.AdBlocker;
 import com.github.tvbox.osc.util.DefaultConfig;
 import com.github.tvbox.osc.util.HawkConfig;
@@ -133,6 +134,8 @@ public class ApiConfig {
     public static String FindResult(String json, String configKey) {
         String content = json;
         try {
+            String plain = ConfigInput.plainObject(content);
+            if (plain != null) return plain;
             if (AES.isJson(content)) return content;
             Pattern pattern = getPattern("[A-Za-z0]{8}\\*\\*");
             Matcher matcher = pattern.matcher(content);
@@ -214,7 +217,7 @@ public class ApiConfig {
             OkGo.getInstance().cancelTag(jarRequestTag);
         }
         String configuredApi = Hawk.get(HawkConfig.API_URL, HomeActivity.getRes().getString(R.string.app_source));
-        final String apiUrl = configuredApi == null ? "" : configuredApi.trim();
+        final String apiUrl = ConfigInput.location(configuredApi);
         if (apiUrl.isEmpty()) {
             configRequests.commit(request, () -> callback.error("源地址为空"));
             return;
@@ -222,10 +225,16 @@ public class ApiConfig {
         loadConfigUrl(request, apiUrl, useCache, callback, 0, true);
     }
 
-    private void loadConfigUrl(long request, String apiUrl, boolean useCache,
+    private void loadConfigUrl(long request, String rawApiUrl, boolean useCache,
                                LoadConfigCallback callback, int directoryDepth, boolean resetRepositories) {
+        final String apiUrl = ConfigInput.location(rawApiUrl);
+        final boolean local = ConfigInput.isLocal(apiUrl);
+        if (apiUrl.startsWith("file://")) {
+            configRequests.commit(request, () -> callback.error("请使用共享存储中的配置文件"));
+            return;
+        }
         File cache = new File(App.getInstance().getFilesDir(), MD5.encode(apiUrl));
-        if (useCache && cache.exists()) {
+        if (!local && useCache && cache.exists()) {
             try {
                 String json = readConfigFile(cache);
                 configRequests.commit(request, () -> {
@@ -274,7 +283,7 @@ public class ApiConfig {
                     @Override
                     public void onError(Response<String> response) {
                         if (!configRequests.isCurrent(request)) return;
-                        if (cache.exists()) {
+                        if (!local && cache.exists()) {
                             try {
                                 String json = readConfigFile(cache);
                                 configRequests.commit(request, () -> {
@@ -300,7 +309,8 @@ public class ApiConfig {
 
     private void acceptConfig(long request, String apiUrl, String json, boolean useCache,
                               LoadConfigCallback callback, int directoryDepth, boolean resetRepositories) {
-        JsonObject config = new Gson().fromJson(json, JsonObject.class);
+        String plain = ConfigInput.plainObject(json);
+        JsonObject config = new Gson().fromJson(plain == null ? json : plain, JsonObject.class);
         if (config == null) throw new IllegalArgumentException("Empty source configuration");
         if (!config.has("sites") && !config.has("video")
                 && (config.has("urls") || config.has("storeHouse"))) {
@@ -802,17 +812,31 @@ public class ApiConfig {
     public void refreshLiveConfig() {
         String live = Hawk.get(HawkConfig.LIVE_URL, "");
         if (live != null && !live.trim().isEmpty()) {
-            liveChannelGroupList.clear();
-            String encoded = Base64.encodeToString(live.trim().getBytes(java.nio.charset.Charset.forName("UTF-8")),
-                    Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP);
-            LiveChannelGroup group = new LiveChannelGroup();
-            group.setGroupName("http://127.0.0.1:9978/proxy?do=live&type=txt&ext=" + encoded);
-            liveChannelGroupList.add(group);
+            setLivePlaylist(live);
         } else if (loadedConfig != null) {
             applyLiveConfig(loadedApiUrl, loadedConfig);
         } else {
             liveChannelGroupList.clear();
         }
+    }
+
+    /** Shared address conversion for both settings and live-source reload. */
+    public String livePlaylistProxy(String input) {
+        String address = ConfigInput.location(input);
+        if (address.startsWith("clan://")) address = clanToAddress(address);
+        if (address.isEmpty() || address.startsWith("file://"))
+            throw new IllegalArgumentException("Invalid live playlist location");
+        String encoded = Base64.encodeToString(address.getBytes(java.nio.charset.Charset.forName("UTF-8")),
+                Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP);
+        return "http://127.0.0.1:9978/proxy?do=live&type=txt&ext=" + encoded;
+    }
+
+    private void setLivePlaylist(String input) {
+        String address = livePlaylistProxy(input);
+        liveChannelGroupList.clear();
+        LiveChannelGroup group = new LiveChannelGroup();
+        group.setGroupName(address);
+        liveChannelGroupList.add(group);
     }
 
     private void applyLiveConfig(String apiUrl, JsonObject infoJson) {
@@ -926,17 +950,10 @@ public class ApiConfig {
                     }
                 }
 
-                // takagen99: Load Live Channel from settings URL (WIP)
-                if (StringUtils.isBlank(liveURL_final)) {
-                    liveURL_final = liveURL;
-                }
-                liveURL_final = Base64.encodeToString(liveURL_final.getBytes("UTF-8"), Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP);
-                liveURL_final = "http://127.0.0.1:9978/proxy?do=live&type=txt&ext=" + liveURL_final;
-                LiveChannelGroup liveChannelGroup = new LiveChannelGroup();
-                liveChannelGroup.setGroupName(liveURL_final);
-                liveChannelGroupList.add(liveChannelGroup);
             }
-
+            if (StringUtils.isBlank(liveURL_final)) liveURL_final = liveURL;
+            // A user playlist is independent of whether the VOD config has a lives array.
+            if (!StringUtils.isBlank(liveURL_final)) setLivePlaylist(liveURL_final);
 
         } catch (Throwable th) {
             th.printStackTrace();
@@ -1089,7 +1106,7 @@ public class ApiConfig {
                 url = "http://" + url;
             }
             if (url.startsWith("clan://")) url = clanToAddress(url);
-            content = content.replace("./", url.substring(0, url.lastIndexOf("/") + 1));
+            content = content.replace("\"./", "\"" + url.substring(0, url.lastIndexOf("/") + 1));
         }
         return content;
     }

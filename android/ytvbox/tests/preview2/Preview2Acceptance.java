@@ -131,6 +131,63 @@ public final class Preview2Acceptance extends Instrumentation {
             });
             runCase("search", () -> search("SearchActivity"));
             runCase("fast_search", () -> search("FastSearchActivity"));
+            runCase("local_config", () -> {
+                Class<?> config = loader.loadClass(APP + "api.ApiConfig");
+                Class<?> callback = loader.loadClass(APP + "api.ApiConfig$LoadConfigCallback");
+                java.lang.reflect.Constructor<?> constructor = config.getDeclaredConstructor(String.class);
+                constructor.setAccessible(true);
+                Object localConfig = main(() -> constructor.newInstance("tvx@local-fixture"));
+                Method load = config.getDeclaredMethod("loadVodRepository", String.class, callback);
+                load.setAccessible(true);
+                Method abandon = config.getDeclaredMethod("abandonVodRepository");
+                abandon.setAccessible(true);
+                java.io.File file = new java.io.File(android.os.Environment.getExternalStorageDirectory(),
+                        "tvx-local-fixture-" + SystemClock.elapsedRealtime() + ".txt");
+                try {
+                    for (String key : new String[]{"first", "updated"}) {
+                        String body = "\uFEFF// local fixture\n" + new JSONObject().put("sites", new JSONArray()
+                                .put(new JSONObject().put("key", key).put("name", key).put("type", 1)
+                                        .put("api", base + "/cms/secondary/same"))).toString();
+                        try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+                            out.write(body.getBytes("UTF-8"));
+                        }
+                        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                        java.util.concurrent.atomic.AtomicBoolean ok = new java.util.concurrent.atomic.AtomicBoolean();
+                        Object listener = java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[]{callback},
+                                (proxy, method, args) -> {
+                                    if ("success".equals(method.getName())) ok.set(true);
+                                    if ("success".equals(method.getName()) || "error".equals(method.getName())
+                                            || "retry".equals(method.getName())) done.countDown();
+                                    return null;
+                                });
+                        main(() -> {
+                            load.invoke(localConfig, "file://" + file.getAbsolutePath(), listener);
+                            return null;
+                        });
+                        check(done.await(30, java.util.concurrent.TimeUnit.SECONDS) && ok.get(),
+                                "local configuration load failed: " + key);
+                        main(() -> {
+                            List<?> sites = (List<?>) config.getMethod("getSourceBeanList").invoke(localConfig);
+                            check(sites.size() == 1, "stale or duplicate local sites");
+                            String actual = (String) sites.get(0).getClass().getMethod("getKey").invoke(sites.get(0));
+                            check(actual.endsWith(":" + key), "local file update was not read");
+                            return null;
+                        });
+                    }
+                    main(() -> {
+                        String proxy = (String) config.getMethod("livePlaylistProxy", String.class)
+                                .invoke(localConfig, "/sdcard/TVX/live.txt");
+                        String encoded = android.net.Uri.parse(proxy).getQueryParameter("ext");
+                        String target = new String(android.util.Base64.decode(encoded,
+                                android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP), "UTF-8");
+                        check(target.endsWith("/file/TVX/live.txt"), "local live path not resolved");
+                        return null;
+                    });
+                } finally {
+                    file.delete();
+                    main(() -> { abandon.invoke(localConfig); return null; });
+                }
+            });
             runCase("wide_directory", () -> {
                 Class<?> repositories = loader.loadClass(APP + "api.VodRepositories");
                 Class<?> callbackType = loader.loadClass(APP + "api.VodRepositories$Callback");
@@ -195,7 +252,7 @@ public final class Preview2Acceptance extends Instrumentation {
                     Class<?> parser = loader.loadClass(APP + "util.live.TxtSubscribe");
                     java.util.LinkedHashMap<String, java.util.LinkedHashMap<String, java.util.ArrayList<String>>> groups
                             = new java.util.LinkedHashMap<>();
-                    String playlist = "Fixture,#genre#\n"
+                    String playlist = "\uFEFFFixture,#genre#\n"
                             + "Live fixture," + base + "/missing-live.mp4\n"
                             + "Live fixture," + base + "/missing-live.mp4\n"
                             + "Live fixture," + base + "/fixture.mp4\n"

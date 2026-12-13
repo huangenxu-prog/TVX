@@ -1353,8 +1353,7 @@ public class LivePlayActivity extends BaseActivity {
     /** 用新的直播地址重新加载频道列表(与 ApiConfig 的代理地址格式一致) */
     private void reloadLiveSource(String liveUrl) {
         try {
-            String ext = Base64.encodeToString(liveUrl.getBytes("UTF-8"), Base64.DEFAULT | Base64.URL_SAFE | Base64.NO_WRAP);
-            loadProxyLives("http://127.0.0.1:9978/proxy?do=live&type=txt&ext=" + ext);
+            loadProxyLives(ApiConfig.get().livePlaylistProxy(liveUrl));
         } catch (Throwable e) {
             e.printStackTrace();
         }
